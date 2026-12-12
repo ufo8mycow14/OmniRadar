@@ -31,6 +31,11 @@ class FlarmServiceTests(unittest.TestCase):
         result.update(updates)
         return result
 
+    def test_unrepresentable_fields_do_not_interrupt_ingestion(self):
+        self.assertFalse(self.service.ingest(self.report(latitude=10 ** 400)))
+        self.assertTrue(self.service.ingest(self.report(ground_speed_kts=10 ** 400)))
+        self.assertNotIn('ground_speed_kts', self.service.snapshot()['tracks'][0])
+
     def test_tracks_are_ephemeral_and_identity_is_not_exposed_or_persisted(self):
         self.assertTrue(self.service.ingest(self.report()))
         snapshot = self.service.snapshot()

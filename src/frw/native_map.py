@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import html
 import math
 from pathlib import Path
@@ -1546,7 +1546,7 @@ class NativeMap(QWidget):
         self._position_overlays()
 
     def update_aircraft(self, rows: Sequence[MapRow] | None, config: MapRow | None, selected: str = '',
-                        conflicts: MapRow | None = None) -> None:
+                        conflicts: Mapping[str, Any] | None = None) -> None:
         rows = list(rows or [])
         self.canvas.rows = [row for row in rows if _position(row.get('latitude'), row.get('longitude'))]
         self.canvas.selected = selected or ''

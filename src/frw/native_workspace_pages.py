@@ -5,12 +5,9 @@ import json
 import re
 from typing import Any
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (
-    QDockWidget, QLabel, QPushButton, QTabWidget, QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QDockWidget, QLabel, QMainWindow, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 
 def _page_id(tabs: QTabWidget, index: int) -> str:
@@ -26,7 +23,8 @@ def _page_id(tabs: QTabWidget, index: int) -> str:
 class NativeWorkspacePages:
     """Let users move a tab into a saved QMainWindow dock and return it later."""
 
-    def __init__(self, window, tabs: QTabWidget, settings, *, key="workspace/tab-pages"):
+    def __init__(self, window: QMainWindow, tabs: QTabWidget, settings: QSettings, *,
+                 key: str = "workspace/tab-pages") -> None:
         self.window = window
         self.tabs = tabs
         self.settings = settings
@@ -53,7 +51,7 @@ class NativeWorkspacePages:
         self._restore_detached()
         self._update_button()
 
-    def _register(self, index: int):
+    def _register(self, index: int) -> dict[str, Any]:
         page = self.tabs.widget(index)
         page_id = _page_id(self.tabs, index)
         title = self.tabs.tabText(index)
@@ -69,7 +67,7 @@ class NativeWorkspacePages:
         self._by_page[page] = entry
         return entry
 
-    def _restore_ids(self):
+    def _restore_ids(self) -> list[str]:
         raw = self.settings.value(self.key, "[]")
         try:
             ids = json.loads(raw) if isinstance(raw, str) else []
@@ -77,12 +75,12 @@ class NativeWorkspacePages:
             return []
         return [item for item in ids if isinstance(item, str) and item in self._entries]
 
-    def _restore_detached(self):
+    def _restore_detached(self) -> None:
         for page_id in self._restore_ids():
             self.detach(page_id, persist=False)
         QTimer.singleShot(0, self._recover_missing_monitor_docks)
 
-    def _restore_tab_order(self):
+    def _restore_tab_order(self) -> None:
         key = self.key + "/order"
         raw = self.settings.value(key, "[]")
         try:
@@ -99,7 +97,7 @@ class NativeWorkspacePages:
             if index >= 0 and index != target:
                 self.tabs.tabBar().moveTab(index, target)
 
-    def _save_tab_order(self):
+    def _save_tab_order(self) -> None:
         ids = [
             self._by_page[self.tabs.widget(index)]["id"]
             for index in range(self.tabs.count())
@@ -107,30 +105,31 @@ class NativeWorkspacePages:
         ]
         self.settings.setValue(self.key + "/order", json.dumps(ids))
 
-    def _save_detached(self):
+    def _save_detached(self) -> None:
         ids = [page_id for page_id, entry in self._entries.items() if entry["dock"] is not None]
         self.settings.setValue(self.key, json.dumps(ids))
 
-    def docks(self):
+    def docks(self) -> list[QDockWidget]:
         """Return the page docks for the main window's existing Panels menu."""
         return [entry["dock"] for entry in self._entries.values()
                 if entry["dock"] is not None]
 
-    def dock_for(self, page_or_name):
+    def dock_for(self, page_or_name: QWidget | str) -> QDockWidget | None:
         """Find a page dock by the original content widget or its tab title."""
         for entry in self._entries.values():
             if page_or_name is entry["page"] or page_or_name in (
                 entry["id"], entry["title"], entry["page"].objectName()
             ):
-                return entry["dock"]
+                dock = entry["dock"]
+                return dock if isinstance(dock, QDockWidget) else None
         return None
 
-    def current_page(self):
+    def current_page(self) -> QWidget | None:
         """Return the active tab's original content, including a dock placeholder."""
         entry = self._by_page.get(self.tabs.currentWidget())
         return entry["page"] if entry is not None else self.tabs.currentWidget()
 
-    def show_page(self, name: str, page: QWidget | None = None):
+    def show_page(self, name: str, page: QWidget | None = None) -> bool:
         """Select a named page, raising its dock when that page is detached."""
         for entry in self._entries.values():
             candidate = entry["page"]
@@ -145,7 +144,7 @@ class NativeWorkspacePages:
         return False
 
     @staticmethod
-    def _restore_button(entry):
+    def _restore_button(entry: dict[str, Any]) -> QWidget:
         placeholder = QWidget()
         layout = QVBoxLayout(placeholder)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -161,7 +160,7 @@ class NativeWorkspacePages:
         entry["placeholder"] = placeholder
         return placeholder
 
-    def toggle_current(self):
+    def toggle_current(self) -> None:
         page = self.tabs.currentWidget()
         entry = self._by_page.get(page)
         if entry is None:
@@ -171,7 +170,7 @@ class NativeWorkspacePages:
         else:
             self.dock_back(entry["id"])
 
-    def detach(self, page_id: str, *, persist=True):
+    def detach(self, page_id: str, *, persist: bool = True) -> bool:
         entry = self._entries.get(page_id)
         if entry is None or entry["dock"] is not None:
             return False
@@ -203,7 +202,7 @@ class NativeWorkspacePages:
             self._save_detached()
         return True
 
-    def dock_back(self, page_id: str, *, persist=True):
+    def dock_back(self, page_id: str, *, persist: bool = True) -> bool:
         entry = self._entries.get(page_id)
         if entry is None or entry["dock"] is None:
             return False
@@ -224,12 +223,12 @@ class NativeWorkspacePages:
             self._save_detached()
         return True
 
-    def _dock_changed(self, entry, visible):
+    def _dock_changed(self, entry: dict[str, Any], visible: bool) -> None:
         if visible and entry["dock"] is not None and entry["dock"].isFloating():
             self._move_to_primary_if_offscreen(entry["dock"])
 
     @staticmethod
-    def _move_to_primary_if_offscreen(dock):
+    def _move_to_primary_if_offscreen(dock: QDockWidget) -> None:
         screens = QGuiApplication.screens()
         if not screens:
             return
@@ -241,13 +240,13 @@ class NativeWorkspacePages:
         dock.resize(size)
         dock.move(available.center() - dock.rect().center())
 
-    def _recover_missing_monitor_docks(self):
+    def _recover_missing_monitor_docks(self) -> None:
         for entry in self._entries.values():
             dock = entry["dock"]
             if dock is not None and dock.isFloating():
                 self._move_to_primary_if_offscreen(dock)
 
-    def _update_button(self, *_args):
+    def _update_button(self, *_args: object) -> None:
         entry = self._by_page.get(self.tabs.currentWidget())
         docked = entry is not None and entry["dock"] is not None
         title = entry["title"] if entry else "this panel"

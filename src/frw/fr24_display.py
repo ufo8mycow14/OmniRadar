@@ -22,7 +22,7 @@ _NUMERIC_RANGES = {
 }
 
 
-def _identity(record):
+def _identity(record: dict[str, Any]) -> str | None:
     for key in ("icao", "hex", "icao24"):
         value = record.get(key)
         if isinstance(value, str):
@@ -32,7 +32,7 @@ def _identity(record):
     return None
 
 
-def _provider_id(record):
+def _provider_id(record: dict[str, Any]) -> str | None:
     for key in ("fr24_id", "id", "flight_id"):
         value = record.get(key)
         if isinstance(value, str):
@@ -44,7 +44,7 @@ def _provider_id(record):
     return None
 
 
-def _api_key(record):
+def _api_key(record: dict[str, Any]) -> str | None:
     provider_id = _provider_id(record)
     if provider_id:
         return "id:" + provider_id
@@ -63,7 +63,7 @@ def _number(value: object) -> TypeGuard[int | float]:
         return False
 
 
-def _record_time(record, fallback, now):
+def _record_time(record: dict[str, Any], fallback: float, now: float) -> float:
     value = record.get("timestamp")
     if _number(value):
         stamp = float(value)
@@ -80,14 +80,14 @@ def _record_time(record, fallback, now):
     return fallback
 
 
-def _safe_status(value):
+def _safe_status(value: object) -> str:
     return value[:160] if isinstance(value, str) else ""
 
 
 _PRIMITIVE_TYPES = (str, int, float, bool, type(None))
 
 
-def _clone(value):
+def _clone(value: object) -> object:
     if type(value) in _PRIMITIVE_TYPES:
         return value
     if type(value) is dict:
@@ -99,12 +99,12 @@ def _clone(value):
     return copy.deepcopy(value)
 
 
-def _api_only_row(record, key, received_at, now):
+def _api_only_row(record: dict[str, Any], key: str, received_at: object, now: float) -> dict[str, Any]:
     fallback = received_at if _number(received_at) else now
     if not _number(fallback) or fallback < 946684800 or fallback > now + 86400:
         fallback = now
     stamp = _record_time(record, fallback, now)
-    row = {"source": "fr24-api", "data_source": "Flightradar24 API",
+    row: dict[str, Any] = {"source": "fr24-api", "data_source": "Flightradar24 API",
            "fr24_data": _clone(record), "fr24_identity": key}
     address = _identity(record)
     row["icao"] = address if address else "FR24:" + key.removeprefix("id:")
@@ -157,7 +157,8 @@ def _api_only_row(record, key, received_at, now):
     return row
 
 
-def merge_display_rows(local_rows: list, api_snapshot: dict, now=None) -> list:
+def merge_display_rows(local_rows: list[dict[str, Any]], api_snapshot: dict[str, Any],
+                       now: float | None = None) -> list[dict[str, Any]]:
     """Return copied local rows augmented with API data and unmatched API rows.
 
     Matching uses ICAO24 only. Callsigns and mutable input rows are never used
@@ -165,7 +166,7 @@ def merge_display_rows(local_rows: list, api_snapshot: dict, now=None) -> list:
     passed to receiver ingestion, persistence, alerting, statistics, or outputs.
     """
     now = time.time() if now is None else now
-    local = [_clone(row) for row in local_rows]
+    local: list[dict[str, Any]] = [{key: _clone(value) for key, value in row.items()} for row in local_rows]
     snapshot = api_snapshot if isinstance(api_snapshot, dict) else {}
     records = snapshot.get("records")
     if not isinstance(records, list):

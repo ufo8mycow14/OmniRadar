@@ -33,6 +33,22 @@ def observation(icao='ABC123',**changes):
         'track':0,'vertical_rate':0,'on_ground':False,'squawk':'1200','data_source':'ADS-B',**changes}
 
 class FilterTests(unittest.TestCase):
+    def test_malformed_filter_presets_and_rule_fields_return_validation_errors(self):
+        for changes in ({'quiet_start': []}, {'filter': {'source': {}}}, {'storage_mb': 10 ** 400},
+                        {'presets': [{}]}, {'presets': [None]}, {'rules': [rule(channels=[{}])]}):
+            with self.subTest(fields=list(changes)), self.assertRaises(ConfigError):
+                validate_features(changes)
+
+    def test_invalid_stored_alert_credentials_cannot_be_silently_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            preferences = FeatureSettings(directory)
+            for data in (b'[1]', b'{', b'{"webhook_token": []}'):
+                preferences.secret_path.write_bytes(data)
+                with patch('frw.features.protect', return_value=data), self.assertRaisesRegex(ConfigError, 'credentials'):
+                    preferences.save({}, {'webhook_token': 'replacement'})
+                self.assertEqual(preferences.secret_path.read_bytes(), data)
+                self.assertFalse(preferences.path.exists())
+
     def test_radarcape_snapshot_has_a_separate_display_filter(self):
         row = {"source": "radarcape-http", "data_source": "Radarcape"}
         requested = validate_filter({"source": "Radarcape aircraft list"})

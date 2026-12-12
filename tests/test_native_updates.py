@@ -27,6 +27,17 @@ class NativeUpdateTests(unittest.TestCase):
         self.app.processEvents()
         self.temporary.cleanup()
 
+    def test_invalid_result_cancels_install_and_clears_stale_download(self):
+        for operation, result in [('check', Path('unexpected')), ('download', None)]:
+            self.manager.busy = True
+            self.manager.installer = Path('old.exe')
+            self.manager.countdown = 1
+            self.manager._complete(operation, result, None)
+            self.assertFalse(self.manager.busy)
+            self.assertIsNone(self.manager.countdown)
+            self.assertIsNone(self.manager.installer)
+            self.assertIn('invalid response', self.manager.status)
+
     def test_manual_mode_does_not_automatically_download_or_install(self):
         with patch.object(self.manager,'download') as download:
             self.manager._complete('check',parse_release(release_fixture(),'0.7.1'),None)

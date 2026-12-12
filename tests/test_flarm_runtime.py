@@ -25,6 +25,16 @@ class FlarmRuntimeTests(unittest.TestCase):
         self.receiver.log.close()
         self.temp.cleanup()
 
+    def test_conflicting_primary_index_has_distinct_error_and_keeps_selection(self):
+        from frw.config import ConfigError
+        self.receiver._primary_device_index = 0
+        with patch.object(self.receiver, 'primary_device_index', return_value=0):
+            with self.assertRaisesRegex(ConfigError, 'different USB tuner'):
+                self.receiver.configure_flarm({'enabled': True}, device_index='0')
+            with self.assertRaisesRegex(ConfigError, 'valid secondary tuner index'):
+                self.receiver.configure_flarm({'enabled': True}, device_index=None)
+        self.assertEqual(self.receiver.flarm.snapshot()['device_index'], 1)
+
     def test_saved_serial_resolves_new_index_on_restart(self):
         observed = {}
 

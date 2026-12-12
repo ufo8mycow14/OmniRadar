@@ -30,11 +30,13 @@ flowchart LR
     controller --> qt[Qt workers and QPainter map]
     metar[Airport METAR by ICAO code] -->|Separate airport card| qt
     controller --> http[Loopback HTTP adapter]
-    http --> browser[Browser panels and Leaflet map]
+    http -->|Standard JSON| tools[Local API clients]
+    http -->|Opt-in grouped aircraft status| browser[Browser panels and Leaflet map]
 ```
 
 ## Data flow and failure boundaries
 
+- The loopback adapter shares simultaneous status polls only within the same response format. A write disconnects pending reads from subsequent callers. The browser reconstructs field times, ages and sources before rendering. Other clients retain the default JSON format, and the native desktop bypasses the HTTP adapter entirely.
 - `native_settings.py` hosts a parent-owned, screen-bounded Qt dialog. Settings pages are distinct from `NativeWorkspacePages`; only monitoring panels participate in docking. The browser uses a native modal dialog with a narrow section selector. Neither client creates a new live receiver when opening settings.
 - `ship_panel.py` defines the 28 ship columns and optional per-MMSI detail. `ship_alerts.py` evaluates fresh local reports before the AISHub display merge, independent of the selected projection, filters and panel visibility. Watch preferences use a revision and atomic file replacement. Recent events, rate limits and acknowledgements are session-local. There is no marine forwarding to aircraft alert services.
 

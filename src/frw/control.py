@@ -6,13 +6,13 @@ adapters run execute() on a worker; this module has no GUI or HTTP dependency.
 from __future__ import annotations
 from dataclasses import dataclass
 import hashlib, io, json, math, os, platform, re, subprocess, threading, time, zipfile
-from typing import Any, Callable, TypeGuard
+from typing import TYPE_CHECKING, Any, Callable, TypeGuard
 from urllib.parse import urlsplit, parse_qs
 from .airport_paths import classify_live_flow, extract_airport_paths, load_airport_catalog
 from .aircraft_photos import lookup_aircraft_photos
 from .aircraft_symbols import aircraft_key, aircraft_symbol, firefighting_role
 from .config import ConfigError, validate
-from .conflicts import evaluate_conflicts
+from .conflicts import ConflictAlert, evaluate_conflicts
 from .display import is_emergency
 from .flarm import list_devices as list_flarm_devices
 from .migration import import_ini, export_ini, export_pi24_profile
@@ -23,6 +23,12 @@ from .receiver_hardware import status_for_input
 from .reception import StationJournal, station_pulse
 from .responsewatch_feed import build_sa_feed_snapshot
 
+if TYPE_CHECKING:
+    from .airframes import AirframesService
+    from .airframes_lookup import AirframesLookup
+
+Record = dict[str, Any]
+
 
 @dataclass(frozen=True)
 class ControlResult:
@@ -32,14 +38,15 @@ class ControlResult:
     filename: str | None = None
 
 
-def _map_row(row, airports, alerts):
+def _map_row(row: Record, airports: list[Record], alerts: dict[str, ConflictAlert]) -> Record:
+    alert = alerts.get(row.get('icao', ''))
     return {
         **row,
         'symbol': aircraft_symbol(row),
         'firefighting_role': firefighting_role(row),
         'flow': classify_live_flow(row, airports) or 'enroute',
         'map_emergency': is_emergency(row),
-        'conflict': alerts.get(row.get('icao'), {}).get('level', ''),
+        'conflict': alert['level'] if alert else '',
     }
 
 
@@ -111,7 +118,7 @@ class Controller:
                 self.receiver.log.add('app', str(error))
             return ControlResult(500, {'error': str(error)})
 
-    def _get(self, path):
+    def _get(self, path: str) -> ControlResult:
         receiver = self.receiver
         parsed=urlsplit(path)
         path=parsed.path
@@ -198,9 +205,9 @@ class Controller:
         if path == '/api/api-data':
             return ControlResult(200, receiver.api_data_service().settings())
         if path == '/api/api-data/results':
-            service = receiver.api_data_service()
-            snapshot = service.snapshot()
-            providers = service.provider_snapshot()
+            api_data = receiver.api_data_service()
+            snapshot = api_data.snapshot()
+            providers = api_data.provider_snapshot()
             return ControlResult(200, {
                 **{kind: self._api_result_with_row_ids(result) for kind, result in snapshot.items()},
                 'by_provider': {
@@ -290,7 +297,7 @@ class Controller:
             return ControlResult(200, self.devices())
         return ControlResult(404, {'error': 'Not found.'})
 
-    def _aircraft_photo(self, icao, data):
+    def _aircraft_photo(self, icao: str, data: Record) -> ControlResult:
         if set(data) - {'registration', 'provider'} or 'registration' not in data or not isinstance(data['registration'], str):
             return ControlResult(400, {'error': 'Select a registration supplied for this aircraft.'})
         registration = data['registration'].strip().upper()
@@ -301,7 +308,7 @@ class Controller:
             return ControlResult(400, {'error': 'Choose a supported aircraft registration source.'})
         aircraft = self.receiver.aircraft
 
-        def still_matches():
+        def still_matches() -> bool:
             if self.receiver.aircraft is not aircraft or self.settings.value['receiver'] == 'iq-file':
                 return False
             detail = aircraft.detail(icao)
@@ -330,7 +337,7 @@ class Controller:
             return ControlResult(409, {'error': 'The received aircraft changed during the photo lookup.'})
         return ControlResult(200, result)
 
-    def _aircraft_enrichment(self, icao, data):
+    def _aircraft_enrichment(self, icao: str, data: Record) -> ControlResult:
         if data:
             return ControlResult(400, {'error': 'Aircraft enrichment takes no request fields.'})
         if self.settings.value['receiver'] == 'iq-file':
@@ -340,7 +347,7 @@ class Controller:
         if not detail or detail.get('seen', 0) > 60:
             return ControlResult(404, {'error': 'Aircraft is no longer being received.'})
         identity = (detail.get('first_seen'), (detail.get('callsign') or '').strip().upper())
-        def current_encounter():
+        def current_encounter() -> Record | None:
             latest = aircraft.detail(icao)
             if (self.receiver.aircraft is aircraft and self.settings.value['receiver'] != 'iq-file'
                     and latest and latest.get('seen', 0) <= 60
@@ -457,8 +464,8 @@ class Controller:
     }
 
     @classmethod
-    def _safe_api_row(cls, kind, row):
-        if kind not in cls._API_ROW_FIELDS or not isinstance(row, dict):
+    def _safe_api_row(cls, kind: str, row: object) -> Record:
+        if not isinstance(kind, str) or kind not in cls._API_ROW_FIELDS or not isinstance(row, dict):
             return {}
         safe: dict[str, Any] = {}
         text_fields = {'callsign': 32, 'registration': 16, 'origin': 16, 'destination': 16,
@@ -544,12 +551,12 @@ class Controller:
         return safe
 
     @classmethod
-    def _api_result_with_row_ids(cls, result):
+    def _api_result_with_row_ids(cls, result: Record) -> Record:
         if not isinstance(result, dict):
             return result
         kind = result.get('kind')
         provider = result.get('provider')
-        provider = provider if provider in cls._API_PROVIDER_TITLES else ''
+        provider = provider if isinstance(provider, str) and provider in cls._API_PROVIDER_TITLES else ''
         received_at = result.get('received_at')
         if (not isinstance(received_at, (int, float)) or isinstance(received_at, bool)
                 or not math.isfinite(received_at) or received_at <= 0):
@@ -559,7 +566,7 @@ class Controller:
         ident = result.get('ident') if kind == 'flights' else None
         if (ident is not None and (not isinstance(ident, str) or not re.fullmatch(r'[A-Z0-9*-]{1,16}', ident))):
             ident = None
-        if kind in cls._API_ROW_FIELDS and isinstance(raw_rows, list):
+        if isinstance(kind, str) and kind in cls._API_ROW_FIELDS and isinstance(raw_rows, list):
             for index, raw_row in enumerate(raw_rows):
                 row = cls._safe_api_row(kind, raw_row)
                 row_id = cls._api_result_token(kind, provider, received_at, ident, index, row)
@@ -569,11 +576,12 @@ class Controller:
             safe_result['ident'] = ident or ''
         return safe_result
 
-    def _inspect_api_data_row(self, data):
+    def _inspect_api_data_row(self, data: Record) -> ControlResult:
         if set(data) != {'kind', 'provider', 'received_at', 'index', 'row_id'}:
             raise ConfigError('Select a current API Data result row to inspect.')
         kind, provider = data.get('kind'), data.get('provider')
-        if kind not in self._API_ROW_FIELDS or provider not in self._API_PROVIDER_TITLES:
+        if (not isinstance(kind, str) or not isinstance(provider, str)
+                or kind not in self._API_ROW_FIELDS or provider not in self._API_PROVIDER_TITLES):
             raise ConfigError('Select a supported API Data result row.')
         if (not isinstance(data.get('index'), int) or isinstance(data.get('index'), bool)
                 or data['index'] < 0 or not isinstance(data.get('row_id'), str)
@@ -610,12 +618,13 @@ class Controller:
         return ControlResult(200, details)
 
     @staticmethod
-    def _api_result_token(kind, provider, received_at, ident, index, row):
+    def _api_result_token(kind: str, provider: str, received_at: float | None,
+                          ident: str | None, index: int, row: Record) -> str:
         material = json.dumps([kind, provider, received_at, ident, index, row],
                               sort_keys=True, separators=(',', ':'), ensure_ascii=True)
         return hashlib.sha256(material.encode('ascii')).hexdigest()[:32]
 
-    def _matched_api_data(self, icao, detail, registration=''):
+    def _matched_api_data(self, icao: str, detail: Record, registration: str | None = None) -> dict[str, list[Record]]:
         empty: dict[str, list[dict[str, Any]]] = {'positions': [], 'flights': []}
         if self.settings.value.get('receiver') in ('iq-file', 'practice'):
             return empty
@@ -662,7 +671,7 @@ class Controller:
                           and now - 600 <= callsign_observed <= now + 30)
         live_aircraft = detail.get('seen', 999) <= 60
 
-        def fresh_row(kind, raw_row):
+        def fresh_row(kind: str, raw_row: object) -> Record | None:
             row = self._safe_api_row(kind, raw_row)
             stamp = row.get('timestamp')
             max_age = 900 if kind == 'positions' else 7200
@@ -670,7 +679,7 @@ class Controller:
                 return None
             return row
 
-        def address(raw_row):
+        def address(raw_row: Record) -> str:
             value = raw_row.get('icao') or ''
             return str(value).strip().upper()
 
@@ -759,7 +768,8 @@ class Controller:
         return {**empty, **matches}
 
     @staticmethod
-    def _missing_flight_information(lookup, icao, detail, pf_metadata, local):
+    def _missing_flight_information(lookup: AirframesLookup, icao: str, detail: Record,
+                                    pf_metadata: Record | None, local: Record) -> Record:
         callsign = detail.get('callsign')
         if not callsign:
             return {'state': 'unmatched', 'source': 'Airframes',
@@ -793,7 +803,8 @@ class Controller:
         return result
 
     @staticmethod
-    def _local_aircraft_information(service, icao, callsign, pf_metadata, airframes):
+    def _local_aircraft_information(service: AirframesService | None, icao: str, callsign: str,
+                                    pf_metadata: Record | None, airframes: Record | None) -> tuple[Record, str | None]:
         airframe = airframes and airframes.get('airframe')
         airframes_registration = (str(airframe.get('tail') or '').strip().upper()
                                   if isinstance(airframe, dict) else '')
@@ -818,7 +829,7 @@ class Controller:
                  'registration_conflict': registration_conflict}
         return local, photo_registration
 
-    def _airframes_query(self, data):
+    def _airframes_query(self, data: Record) -> ControlResult:
         if set(data) != {'operation', 'params'}:
             return ControlResult(400, {'error': 'Submit an Airframes query name and parameters.'})
         if not isinstance(data.get('operation'), str) or not isinstance(data.get('params'), dict):
@@ -826,7 +837,7 @@ class Controller:
         result = self.receiver.airframes_service().query(data['operation'], data['params'])
         return ControlResult(200, result)
 
-    def _post(self, path, data):
+    def _post(self, path: str, data: Record) -> ControlResult:
         receiver, settings = self.receiver, self.settings
         if path == '/api/api-data':
             return ControlResult(200, receiver.api_data_service().configure(data))
@@ -841,16 +852,16 @@ class Controller:
         if path in ('/api/marine/settings', '/api/marine/refresh'):
             if settings.value.get('receiver') in ('iq-file', 'practice'):
                 return ControlResult(409, {'error': 'Marine services are paused during playback and practice.'})
-            service = receiver.airframes_service()
+            marine_service = receiver.airframes_service()
             if path == '/api/marine/settings':
-                return ControlResult(200, service.configure_marine(data))
+                return ControlResult(200, marine_service.configure_marine(data))
             if not data:
-                service.marine.request()
+                marine_service.marine.request()
             elif set(data) == {'station_id'} and isinstance(data['station_id'], str):
-                service.marine.request(station_id=data['station_id'])
+                marine_service.marine.request(station_id=data['station_id'])
             else:
                 raise ConfigError('Request saved marine filters or supply one AISHub station ID.')
-            return ControlResult(200, service.marine.settings())
+            return ControlResult(200, marine_service.marine.settings())
         if path == '/api/airframes/start':
             if data:
                 raise ConfigError('Starting Airframes sources takes no settings.')
@@ -903,10 +914,7 @@ class Controller:
                         if device.get('device_key') == selected_key]) != 1:
                     raise ConfigError('This tuner does not have a unique stable device identity.')
                 primary_index = receiver.primary_device_index()
-                primary_serial = ''
-                if primary_index is not None and primary_index >= 0:
-                    primary_index = str(primary_index)
-                if primary_index == selected_index:
+                if primary_index is not None and primary_index >= 0 and str(primary_index) == selected_index:
                     raise ConfigError('Choose a different USB tuner for FLARM than the main ADS-B receiver.')
                 primary_serial = getattr(receiver, '_primary_device_serial', '')
                 if primary_serial and primary_serial == selected_serial:
@@ -1075,7 +1083,7 @@ class Controller:
             return ControlResult(404, {'error': 'Not found.'})
         return ControlResult(200, {'ok': True})
 
-    def devices(self):
+    def devices(self) -> Record:
         if self._additional_radios_active():
             return {'devices': [], 'error': 'Stop Airframes radio sources before scanning USB devices; their tuners are in use.',
                     'scan_allowed': False}
@@ -1161,7 +1169,7 @@ class Controller:
         except Exception as error:
             return {'devices': [], 'error': str(error)}
 
-    def flarm_devices(self):
+    def flarm_devices(self) -> Record:
         """Non-invasive stable-serial inventory for the secondary tuner UI."""
         if platform.system() != 'Windows':
             return {'devices': [], 'error': 'The secondary FLARM tuner is currently supported on Windows only.',
@@ -1179,10 +1187,11 @@ class Controller:
         if self.settings.value.get('receiver') == 'usb':
             if not (self.receiver.thread and self.receiver.thread.is_alive()) and not flarm_live:
                 self.receiver.cache_primary_device_identity(force=True)
-            primary_index = self.receiver.primary_device_index()
-            if primary_index is None:
+            resolved_index = self.receiver.primary_device_index()
+            if resolved_index is None:
                 return {'devices': [], 'error': 'The saved primary tuner name has not resolved to a unique RTL-SDR index yet.',
                         'supported': True, 'scan_allowed': False}
+            primary_index = resolved_index
         helper = self.receiver.bundle/'decoder'/'flarm-iq.exe'
         if not helper.is_file():
             return {'devices': [], 'error': 'The FLARM tuner inventory helper is missing.',
@@ -1211,7 +1220,7 @@ class Controller:
                 'error': None if devices else 'No second RTL-SDR with a unique stable device identity was found, or the inventory helper could not enumerate it.',
                 'supported': True, 'scan_allowed': True}
 
-    def _additional_radios_active(self):
+    def _additional_radios_active(self) -> bool:
         service = getattr(self.receiver, '_airframes_service', None)
         if service is None:
             return False
@@ -1223,7 +1232,7 @@ class Controller:
             # If source state cannot be inspected, do not probe USB devices.
             return True
 
-    def diagnostics(self):
+    def diagnostics(self) -> bytes:
         data = io.BytesIO()
         # Never export keys, registration transcripts, station coordinates or logs.
         config = dict(self.settings.value)

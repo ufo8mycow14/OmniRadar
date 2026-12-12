@@ -9,6 +9,7 @@ import copy
 import datetime as dt
 import email.message
 import hashlib
+from http.client import HTTPMessage
 import json
 import math
 import queue
@@ -20,10 +21,14 @@ import time
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, Callable, Iterable
 from . import __version__
 from .aircraft import distance_nm
 from .features import FeatureSettings, matches, validate_endpoint
+
+Record = dict[str, Any]
+Station = tuple[float | None, float | None]
+Observation = tuple[float, str, Record]
 
 OBSERVATION_KEYS = (
     'icao', 'callsign', 'latitude', 'longitude', 'altitude', 'altitude_source',
@@ -55,23 +60,23 @@ SAMPLE_EXTRA_KEYS = (
     'turbulence', 'wind_shear', 'microburst', 'icing', 'radio_height', 'wake_vortex_hazard',
 )
 
-def plain(value, maximum=160):
+def plain(value: object, maximum: int = 160) -> str:
     return ''.join(c for c in str(value) if ord(c) >= 32)[:maximum]
 
-def station_key(station, altitude_ft=None):
+def station_key(station: Station | None, altitude_ft: float | None = None) -> str | None:
     if not station or station[0] is None or station[1] is None:
         return None
     site = f'{float(station[0]):.6f},{float(station[1]):.6f},{altitude_ft if altitude_ft is not None else "unknown"}'
     return hashlib.sha256(site.encode('ascii')).hexdigest()[:24]
 
-def quiet_now(config, timestamp):
+def quiet_now(config: Record, timestamp: float) -> bool:
     start, end = config['quiet_start'], config['quiet_end']
     if not start or start == end:
         return False
     clock = dt.datetime.fromtimestamp(timestamp).strftime('%H:%M')
-    return start <= clock < end if start < end else clock >= start or clock < end
+    return bool(start <= clock < end if start < end else clock >= start or clock < end)
 
-def alert_content(rule, row, timestamp, mode):
+def alert_content(rule: Record, row: Record, timestamp: float, mode: str) -> tuple[str, str]:
     identity = plain(row.get('callsign') or row['icao'])
     title = f"{'[PLAYBACK] ' if mode == 'playback' else ''}{plain(rule['name'], 80)} · {identity}"
     stamp = dt.datetime.fromtimestamp(timestamp).astimezone().isoformat(timespec='seconds')
@@ -96,19 +101,20 @@ def alert_content(rule, row, timestamp, mode):
     return title, '\n'.join(parts)
 
 class AlertEngine:
-    def __init__(self):
-        self.states = collections.OrderedDict()
+    def __init__(self) -> None:
+        self.states: collections.OrderedDict[tuple[str, str, str], Record] = collections.OrderedDict()
         self.last_global: collections.deque[float] = collections.deque()
         self.suppressed = 0
 
-    def restore(self,events,now):
+    def restore(self, events: Iterable[Record], now: float) -> None:
         for event in events:
             if event.get('rule_id') and now-event['time']<=86400:
                 self.states[(event['rule_id'],event['icao'],event['mode'])]={'active':False,'seen':event['time'],'fired':event['time']}
                 if now-event['time']<60:
                     self.last_global.append(event['time'])
 
-    def process(self, row, timestamp, mode, config, station):
+    def process(self, row: Record, timestamp: float, mode: str, config: Record,
+                station: Station | None) -> list[Record]:
         if not config['alerts_enabled']:
             return []
         result = []
@@ -211,7 +217,7 @@ _MIGRATION_COLUMNS = {
 }
 
 class HistoryStore:
-    def __init__(self, directory):
+    def __init__(self, directory: Path | str) -> None:
         self.path = Path(directory) / 'airspace.sqlite3'
         self.lock = threading.RLock()
         self._last_prune = 0.0
@@ -219,14 +225,14 @@ class HistoryStore:
         self._report_cache: tuple[tuple[object, ...], float, dict[str, Any]] | None = None
 
     @staticmethod
-    def _ensure_columns(connection):
+    def _ensure_columns(connection: sqlite3.Connection) -> None:
         for table_name, columns in _MIGRATION_COLUMNS.items():
             existing = {row[1] for row in connection.execute(f'PRAGMA table_info({table_name})')}
             for col_name, col_type in columns:
                 if col_name not in existing:
                     connection.execute(f'ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}')
 
-    def connect(self, config, *, prune=True):
+    def connect(self, config: Record, *, prune: bool = True) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=3)
         connection.row_factory = sqlite3.Row
@@ -271,9 +277,10 @@ class HistoryStore:
         return connection
 
     @staticmethod
-    def prune(connection, config, timestamp, target_pages=None):
+    def prune(connection: sqlite3.Connection, config: Record, timestamp: float,
+              target_pages: int | None = None) -> None:
         cutoff = timestamp - config['retention_days'] * 86400
-        def remove_before(stamp):
+        def remove_before(stamp: float) -> None:
             for table, field in [('sightings', 'bucket'), ('sources', 'bucket'), ('encounters', 'last'),
                                  ('samples', 't'), ('coverage', 'bucket'), ('airport_hits', 'last'),
                                  ('alerts', 't'), ('runtime', 'bucket'), ('quality_history', 'bucket'),
@@ -300,7 +307,9 @@ class HistoryStore:
                 break
             remove_before(min(times) + 3600)
 
-    def write(self, observations, events, config, station, runtime=None, upload=None, quality=None, station_altitude_ft=None):
+    def write(self, observations: list[Observation], events: list[Record], config: Record, station: Station | None,
+              runtime: tuple[float, str, int, int, float] | None = None, upload: tuple[int, int] | None = None,
+              quality: Observation | None = None, station_altitude_ft: float | None = None) -> None:
         if not config['history_enabled'] and not events:
             return
         with self.lock:
@@ -393,7 +402,8 @@ class HistoryStore:
                 connection.close()
 
     @staticmethod
-    def _observations(connection, observations, config, station, station_altitude_ft=None):
+    def _observations(connection: sqlite3.Connection, observations: list[Observation], config: Record,
+                      station: Station | None, station_altitude_ft: float | None = None) -> None:
         grouped: dict[tuple[str, str], list[tuple[float, dict[str, Any]]]] = {}
         for timestamp, mode, row in observations:
             grouped.setdefault((mode, row['icao']), []).append((timestamp, row))
@@ -414,12 +424,12 @@ class HistoryStore:
         sample_rows = []
         airports = config['airports']
         sample_seconds = config['sample_seconds']
-        has_station = bool(station and station[0] is not None)
+        coordinates = None
         site_key = None
-        if has_station:
-            st_lat, st_lon = station[0], station[1]
+        if station and station[0] is not None and station[1] is not None:
+            coordinates = (station[0], station[1])
             site_key = station_key(station, station_altitude_ft)
-            lat1 = math.radians(st_lat)
+            lat1 = math.radians(coordinates[0])
             sin_lat1, cos_lat1 = math.sin(lat1), math.cos(lat1)
         for (mode, icao), entries in segments:
             latest = entries[-1][1]
@@ -480,7 +490,7 @@ class HistoryStore:
                     corr_count += 1
                 rlat, rlon = row.get('latitude'), row.get('longitude')
                 position = (rlat, rlon) if rlat is not None and rlon is not None else None
-                distance = distance_nm(st_lat, st_lon, *position) if position is not None and has_station else None
+                distance = distance_nm(*coordinates, *position) if position is not None and coordinates else None
                 if distance is not None:
                     if min_dist is None or distance < min_dist:
                         min_dist = distance
@@ -528,9 +538,9 @@ class HistoryStore:
                         row.get('data_source'), extra_text,
                     ))
                     last_sample = timestamp
-                if distance is not None and position is not None and site_key is not None:
+                if distance is not None and position is not None and site_key is not None and coordinates:
                     lat2 = math.radians(position[0])
-                    delta = math.radians(position[1] - st_lon)
+                    delta = math.radians(position[1] - coordinates[1])
                     cos_lat2 = math.cos(lat2)
                     bearing = math.degrees(math.atan2(math.sin(delta) * cos_lat2, cos_lat1 * math.sin(lat2) - sin_lat1 * cos_lat2 * math.cos(delta))) % 360
                     sector = int((bearing + 22.5) // 45) % 8
@@ -615,7 +625,7 @@ class HistoryStore:
                 first=MIN(first,excluded.first),last=MAX(last,excluded.last),distance=MIN(distance,excluded.distance)''',
                 [(enc, code, v[0], v[1], v[2], v[3], v[4]) for (enc, code), v in airport_agg.items()])
 
-    def delivery(self, event, config):
+    def delivery(self, event: Record, config: Record) -> None:
         if not self.path.exists():
             return
         with self.lock:
@@ -647,7 +657,7 @@ class HistoryStore:
         with self.lock:
             connection = self.connect(config, prune=False)
             try:
-                def rows(sql, args=()):
+                def rows(sql: str, args: tuple[object, ...] = ()) -> list[Record]:
                     return [dict(r) for r in connection.execute(sql, args)]
                 args = (int(cutoff//60)*60, mode)
                 summary = dict(connection.execute('''SELECT COALESCE(SUM(messages),0) messages,COUNT(DISTINCT icao) aircraft,
@@ -752,10 +762,10 @@ class HistoryStore:
             finally:
                 connection.close()
 
-    def size(self):
+    def size(self) -> int:
         return sum(p.stat().st_size for p in (self.path, Path(str(self.path)+'-journal'), Path(str(self.path)+'-wal'), Path(str(self.path)+'-shm')) if p.exists())
 
-    def recent_alerts(self,config):
+    def recent_alerts(self, config: Record) -> list[Record]:
         if not self.path.exists():
             return []
         with self.lock:
@@ -766,10 +776,11 @@ class HistoryStore:
                 connection.close()
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, message, headers, new_url):
+    def redirect_request(self, request: urllib.request.Request, fp: IO[bytes], code: int, message: str,
+                         headers: HTTPMessage, new_url: str) -> None:
         return None
 
-def deliver_event(event, config, secrets):
+def deliver_event(event: Record, config: Record, secrets: dict[str, str]) -> str:
     """Explicit opt-in channels. Verified TLS, timeouts, no redirects or retries."""
     results = []
     delivery = config['delivery']
@@ -826,7 +837,8 @@ def deliver_event(event, config, secrets):
     return '; '.join(results)
 
 class ActivityService:
-    def __init__(self, directory, runtime_status=None, quality_status=None):
+    def __init__(self, directory: Path | str, runtime_status: Callable[[], tuple[int, int, int, int]] | None = None,
+                 quality_status: Callable[[], Record] | None = None) -> None:
         self.settings = FeatureSettings(directory)
         self.store = HistoryStore(directory)
         self.engine = AlertEngine()
@@ -837,18 +849,19 @@ class ActivityService:
         self.dropped = self.delivery_dropped = 0
         self.error = ''
         self.stop_event = threading.Event()
-        self.thread = self.delivery_thread = None
-        self.station = None
-        self.station_altitude_ft = None
+        self.thread: threading.Thread | None = None
+        self.delivery_thread: threading.Thread | None = None
+        self.station: Station | None = None
+        self.station_altitude_ft: float | None = None
         self.mode = 'live'
         self.runtime_status = runtime_status
         self.quality_status = quality_status
         self._runtime_previous = (0, 0)
-        self._quality_previous = None
+        self._quality_previous: Record | None = None
         self._last_tick = time.monotonic()
         self._config_snapshot = copy.deepcopy(self.settings.value)
 
-    def start(self, receiver_config):
+    def start(self, receiver_config: Record) -> None:
         self.stop()
         self.mode = 'playback' if receiver_config['receiver'] == 'iq-file' else 'live'
         self.station = (receiver_config['latitude'], receiver_config['longitude'])
@@ -867,7 +880,7 @@ class ActivityService:
         self.delivery_thread = threading.Thread(target=self._deliver, name='airspace-alert-delivery', daemon=True)
         self.thread.start(); self.delivery_thread.start()
 
-    def stop(self):
+    def stop(self) -> None:
         self.stop_event.set()
         if self.thread and self.thread is not threading.current_thread():
             self.thread.join(8)
@@ -889,14 +902,14 @@ class ActivityService:
             if self.delivery_thread.is_alive():
                 raise RuntimeError('Alert delivery is still finishing; try stopping again.')
 
-    def submit(self, row, timestamp):
+    def submit(self, row: Record, timestamp: float) -> None:
         observation = {key: row[key] for key in OBSERVATION_KEYS if key in row}
         try:
             self.queue.put_nowait((timestamp, self.mode, observation))
         except queue.Full:
             self.dropped += 1
 
-    def _run(self):
+    def _run(self) -> None:
         while not self.stop_event.is_set() or not self.queue.empty():
             batch: list[tuple[float, str, dict[str, Any]]] = []
             deadline = time.monotonic()+.5
@@ -927,7 +940,7 @@ class ActivityService:
                 a_keys = ('rejected', 'crc_fail', 'untrusted_icao', 'position_rejected')
                 same_q = prev is not None and prev.get('quality_id') == cur.get('quality_id')
                 same_a = prev is not None and prev.get('aircraft_id') == cur.get('aircraft_id')
-                delta = {}
+                delta: Record = {}
                 for k in q_keys:
                     cval = cur.get(k, 0)
                     pval = prev.get(k, 0) if same_q and prev is not None else 0
@@ -967,7 +980,7 @@ class ActivityService:
                     self.delivery_dropped += 1
                     event['delivery'] = 'Delivery queue full; saved in app'
 
-    def _deliver(self):
+    def _deliver(self) -> None:
         while not self.stop_event.is_set():
             try:
                 event, config = self.deliveries.get(timeout=.3)
@@ -990,12 +1003,12 @@ class ActivityService:
                 with self.lock:
                     event['delivery'] = 'Delivery failed; check notification settings'
 
-    def snapshot(self):
+    def snapshot(self) -> Record:
         with self.lock:
             return {'events': copy.deepcopy(list(self.events)), 'dropped_reports': self.dropped,
                     'suppressed_alerts': self.engine.suppressed, 'delivery_dropped': self.delivery_dropped, 'error': self.error}
 
-    def performance_history(self, mode='live', hours=24):
+    def performance_history(self, mode: str = 'live', hours: int = 24) -> Record:
         """Return only observed minute buckets; absent minutes remain gaps."""
         config = self.settings.value
         hours = max(1, min(87600, int(hours)))
@@ -1034,7 +1047,7 @@ class ActivityService:
         return {'mode': mode, 'hours': hours, 'bucket_seconds': 60,
                 'history_enabled': bool(config['history_enabled']), 'points': points}
 
-    def coverage_volume(self, mode='live', hours=24):
+    def coverage_volume(self, mode: str = 'live', hours: int = 24) -> Record:
         """Summarise received, persisted positions by bearing and reported altitude."""
         config = self.settings.value
         hours = max(1, min(87600, int(hours)))
@@ -1063,7 +1076,7 @@ class ActivityService:
                     if self.station and self.station[0] is not None else None,
                 'history_enabled': bool(config['history_enabled']), 'points': points}
 
-    def save(self, config, secrets=None):
+    def save(self, config: Record, secrets: dict[str, str] | None = None) -> None:
         with self.lock:
             old_rules={r['id']:r for r in self.settings.value['rules']}
             self.settings.save(config, secrets)
@@ -1079,7 +1092,7 @@ class ActivityService:
             connection = self.store.connect(self.settings.value, prune=True)
             connection.close()
 
-    def test_external(self):
+    def test_external(self) -> dict[str, str]:
         config=copy.deepcopy(self.settings.value)
         channels=[key for key,enabled in [('email',config['delivery']['email_enabled']),('webhook',config['delivery']['webhook_enabled'])] if enabled]
         if not channels:

@@ -2,17 +2,18 @@
 from __future__ import annotations
 
 import copy
-from collections import Counter
 import re
 import uuid
+from collections import Counter
 from datetime import datetime
-from PySide6.QtCore import Qt, QUrl, Signal, QTimer
-from PySide6.QtGui import QDesktopServices
+from typing import Any, Callable, Sequence
+
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
-    QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
+    QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .native_settings import fit_dialog
@@ -34,8 +35,9 @@ def _label(text: str) -> QLabel:
 class RadioProfileDialog(QDialog):
     """Edit one independent live decoded-data profile."""
 
-    def __init__(self, profile=None, catalog=(), devices=(), parent=None, *,
-                 stable_key_supported=False, serial_ports=()):
+    def __init__(self, profile: dict[str, Any] | None = None, catalog: Sequence[dict[str, Any]] = (),
+                 devices: Sequence[dict[str, Any]] = (), parent: QWidget | None = None, *,
+                 stable_key_supported: bool = False, serial_ports: Sequence[dict[str, Any]] = ()) -> None:
         super().__init__(parent)
         self.setWindowTitle("Radio source profile")
         self.setMinimumWidth(500)
@@ -87,8 +89,8 @@ class RadioProfileDialog(QDialog):
         self.device.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self._devices = list(devices)
         self._stable_key_supported = bool(stable_key_supported)
-        self._decoder_rows = []
-        self._device_rows = []
+        self._decoder_rows: list[dict[str, Any]] = []
+        self._device_rows: list[dict[str, Any]] = []
         self.decoder.setAccessibleName("Decoder or input template")
         self.device.setAccessibleName("USB device")
         form.addRow("Decoder or input template", self.decoder)
@@ -203,22 +205,22 @@ class RadioProfileDialog(QDialog):
         self._sync_source_controls()
         fit_dialog(self, 740, 820)
 
-    def _mark_custom_tuning(self, *_):
+    def _mark_custom_tuning(self, *_: object) -> None:
         if not self._applying_preset:
             self._custom_tuning = True
 
-    def _source_changed(self, *_):
+    def _source_changed(self, *_: object) -> None:
         if self.source.currentData() == "tcp-listen" and self.port.value() in (0, 6000):
             self.port.setValue(49010)
         self._sync_source_controls()
 
-    def _serial_port_path(self):
+    def _serial_port_path(self) -> str:
         index = self.serial_port.currentIndex()
         if index >= 0 and self.serial_port.currentText() == self.serial_port.itemText(index):
             return str(self.serial_port.itemData(index) or "").strip()
         return self.serial_port.currentText().strip()
 
-    def _protocol_changed(self, *_):
+    def _protocol_changed(self, *_: object) -> None:
         self.baud_rate.setCurrentIndex(self.baud_rate.findData(38400 if self.protocol.currentData() == 'ais' else 115200))
         self._preferred_template_id = None
         self._fill_decoders()
@@ -226,7 +228,7 @@ class RadioProfileDialog(QDialog):
         if not self._custom_tuning:
             self._apply_mode_preset()
 
-    def _apply_mode_preset(self):
+    def _apply_mode_preset(self) -> None:
         protocol = self.protocol.currentData()
         item = next((row for row in self._catalog if isinstance(row, dict)
                      and row.get("protocol") == protocol), {})
@@ -249,7 +251,7 @@ class RadioProfileDialog(QDialog):
             guidance = str(preset.get("guidance") or "").strip()
             self.preset_note.setText(" · ".join(value for value in (label, region, guidance) if value))
 
-    def set_catalog(self, catalog):
+    def set_catalog(self, catalog: Sequence[dict[str, Any]]) -> None:
         selected = self.decoder.currentData()
         self.decoder.blockSignals(True)
         self.decoder.clear()
@@ -266,7 +268,7 @@ class RadioProfileDialog(QDialog):
             self.decoder.setCurrentIndex(index)
         self.decoder.blockSignals(False)
 
-    def _fill_decoders(self, *_):
+    def _fill_decoders(self, *_: object) -> None:
         protocol = self.protocol.currentData()
         previous = self.decoder.currentData()
         self.decoder.clear()
@@ -286,7 +288,7 @@ class RadioProfileDialog(QDialog):
         self._preferred_template_id = self.decoder.currentData()
         self.decoder.setEnabled(self.decoder.count() > 0)
 
-    def _apply_selected_template(self, *_):
+    def _apply_selected_template(self, *_: object) -> None:
         index = self.decoder.currentIndex()
         if not 0 <= index < len(self._decoder_rows):
             return
@@ -301,7 +303,7 @@ class RadioProfileDialog(QDialog):
         elif source == "decoder":
             self.port.setValue(int(self._original.get("port") or 6000))
 
-    def _set_devices(self, selected=None):
+    def _set_devices(self, selected: str | None = None) -> None:
         self.device.clear()
         self._device_rows = []
         serial_counts = Counter(str(item.get("serial") or "").strip().casefold()
@@ -343,11 +345,11 @@ class RadioProfileDialog(QDialog):
             else:
                 self.device.setEditText(str(selected))
 
-    def set_editor_data(self, catalog):
-        self._catalog = copy.deepcopy(catalog)
+    def set_editor_data(self, catalog: Sequence[dict[str, Any]]) -> None:
+        self._catalog = copy.deepcopy(list(catalog))
         self._fill_decoders()
 
-    def _sync_source_controls(self, *_):
+    def _sync_source_controls(self, *_: object) -> None:
         managed = self.source.currentData() == "decoder"
         index = self.decoder.currentIndex()
         selected_row = self._decoder_rows[index] if 0 <= index < len(self._decoder_rows) else {}
@@ -383,7 +385,7 @@ class RadioProfileDialog(QDialog):
             if feed_allowed else "Airframes does not accept direct feeds from this decoder mode."
         )
 
-    def _validate(self):
+    def _validate(self) -> None:
         if not self.name.text().strip():
             QMessageBox.warning(self, "Profile name required", "Enter a name for this radio source.")
             self.name.setFocus()
@@ -438,7 +440,7 @@ class RadioProfileDialog(QDialog):
             return
         self.accept()
 
-    def profile(self):
+    def profile(self) -> dict[str, Any]:
         frequencies = []
         for item in self.channels.text().split(","):
             value = item.strip()
@@ -511,14 +513,14 @@ class AirframesDialog(QDialog):
     stateChanged = Signal(object)
     aircraftSelected = Signal(str)
 
-    def __init__(self, invoke, parent=None):
+    def __init__(self, invoke: Callable[..., None], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.invoke = invoke
-        self._state = {}
-        self._profiles = []
-        self._catalog = []
-        self._devices = []
-        self._serial_ports = []
+        self._state: dict[str, Any] = {}
+        self._profiles: list[dict[str, Any]] = []
+        self._catalog: list[dict[str, Any]] = []
+        self._devices: list[dict[str, Any]] = []
+        self._serial_ports: list[dict[str, Any]] = []
         self._visible = False
         self.setWindowTitle("OmniRadar · Receivers and decoders")
         self.setMinimumSize(640, 440)
@@ -543,7 +545,7 @@ class AirframesDialog(QDialog):
         self._status_timer.setInterval(3000)
         self._status_timer.timeout.connect(self.refresh_status)
 
-    def _make_airframes_tab(self):
+    def _make_airframes_tab(self) -> None:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.addWidget(_label("Share supported live radio feeds with Airframes and look up matching aircraft information. Public lookups may work without an API key; account-specific access may require one."))
@@ -595,7 +597,7 @@ class AirframesDialog(QDialog):
         layout.addLayout(buttons)
         self.tabs.addTab(page, "Airframes")
 
-    def _make_sources_tab(self):
+    def _make_sources_tab(self) -> None:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.addWidget(_label('Additional receivers · Add up to eight sources. Air and sea can run together on separate devices. Local reception does not require an account.'))
@@ -642,7 +644,7 @@ class AirframesDialog(QDialog):
         self.source_table.currentCellChanged.connect(self._select_profile)
         self.tabs.addTab(page, "Radio sources")
 
-    def _make_reports_tab(self):
+    def _make_reports_tab(self) -> None:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.addWidget(_label(
@@ -666,14 +668,14 @@ class AirframesDialog(QDialog):
         layout.addWidget(self.refresh_reports)
         self.tabs.addTab(page, "Decoded reports")
 
-    def refresh(self):
+    def refresh(self) -> None:
         self.invoke("/api/airframes", None, self._loaded)
 
-    def refresh_status(self):
+    def refresh_status(self) -> None:
         if self.isVisible():
             self.invoke("/api/airframes/status", None, self._status_loaded)
 
-    def _status_loaded(self, result, error=None):
+    def _status_loaded(self, result: dict[str, Any] | None, error: Exception | None = None) -> None:
         if not self._visible or error or not isinstance(result, dict):
             return
         status = result["status"] if isinstance(result.get("status"), dict) else {}
@@ -682,7 +684,7 @@ class AirframesDialog(QDialog):
         self._render_reports(status.get("messages"))
         self.status.setText(self._status_text(status, sharing))
 
-    def _loaded(self, result, error=None):
+    def _loaded(self, result: dict[str, Any] | None, error: Exception | None = None) -> None:
         if not self._visible:
             return
         if error:
@@ -715,7 +717,7 @@ class AirframesDialog(QDialog):
         self.stateChanged.emit(copy.deepcopy(result))
 
     @staticmethod
-    def _status_text(status, sharing):
+    def _status_text(status: dict[str, Any], sharing: dict[str, Any] | None) -> str:
         parts = [f"Radio sources {'running' if status.get('running') else 'stopped'}."]
         if sharing:
             state = str(sharing.get("state") or "unavailable")
@@ -729,14 +731,14 @@ class AirframesDialog(QDialog):
         return " ".join(parts)
 
     @staticmethod
-    def _report_text(value, limit=4000):
+    def _report_text(value: object, limit: int = 4000) -> str:
         if isinstance(value, (dict, list)):
             value = str(value)
         if not isinstance(value, (str, int, float)) or isinstance(value, bool):
             return ""
         return " ".join(str(value).replace("\x00", " ").split())[:limit]
 
-    def _render_reports(self, messages):
+    def _render_reports(self, messages: Sequence[dict[str, Any]] | None) -> None:
         rows = [item for item in messages if isinstance(item, dict)][-100:] if isinstance(messages, list) else []
         self.report_table.setRowCount(0)
         for message in reversed(rows):
@@ -781,14 +783,14 @@ class AirframesDialog(QDialog):
                 self.report_table.setItem(row, column, cell)
         self.report_table.resizeRowsToContents()
 
-    def _open_report_aircraft(self, row, _column):
+    def _open_report_aircraft(self, row: int, _column: int) -> None:
         item = self.report_table.item(row, 0)
         icao = item.data(Qt.ItemDataRole.UserRole) if item else ""
         if isinstance(icao, str) and re.fullmatch(r"[0-9A-F]{6}", icao):
             self.aircraftSelected.emit(icao)
 
-    def _render_profiles(self, statuses):
-        by_id = {str(item.get("id")): item for item in statuses if isinstance(item, dict)}
+    def _render_profiles(self, statuses: Sequence[dict[str, Any]] | None) -> None:
+        by_id = {str(item.get("id")): item for item in (statuses or ()) if isinstance(item, dict)}
         previous_index = self._selected_profile_index()
         previous_id = (self._profiles[previous_index].get("id")
                        if 0 <= previous_index < len(self._profiles)
@@ -834,14 +836,14 @@ class AirframesDialog(QDialog):
             self.source_table.selectRow(selected_row)
         self._select_profile()
 
-    def _selected_profile_index(self):
+    def _selected_profile_index(self) -> int:
         row = self.source_table.currentRow()
         item = self.source_table.item(row, 0) if row >= 0 else None
         selected_id = item.data(Qt.ItemDataRole.UserRole) if item else None
         return next((i for i, p in enumerate(self._profiles)
                      if isinstance(p, dict) and p.get("id") == selected_id), -1)
 
-    def _devices_loaded(self, result, error=None):
+    def _devices_loaded(self, result: dict[str, Any] | None, error: Exception | None = None) -> None:
         if not self._visible:
             return
         if error:
@@ -857,7 +859,7 @@ class AirframesDialog(QDialog):
         else:
             self.status.setText(f"Found {len(self._devices)} RTL-SDR device(s).")
 
-    def _serial_ports_loaded(self, result, error=None):
+    def _serial_ports_loaded(self, result: dict[str, Any] | None, error: Exception | None = None) -> None:
         if not self._visible:
             return
         if error:
@@ -870,12 +872,12 @@ class AirframesDialog(QDialog):
                               if isinstance(item, dict)]
         self.status.setText(f"Found {len(self._serial_ports)} USB serial port(s).")
 
-    def _select_profile(self, *_):
+    def _select_profile(self, *_: object) -> None:
         enabled = self._selected_profile_index() >= 0
         self.edit_profile.setEnabled(enabled)
         self.remove_profile.setEnabled(enabled)
 
-    def _add_profile(self, protocol=None, source='decoder'):
+    def _add_profile(self, protocol: str | None = None, source: str = 'decoder') -> None:
         if len(self._profiles) >= 8:
             self.status.setText('All eight source slots are in use. Edit or remove a source first.')
             return
@@ -891,7 +893,7 @@ class AirframesDialog(QDialog):
         self._profiles.append(profile)
         self._save_profiles()
 
-    def _edit_profile(self):
+    def _edit_profile(self) -> None:
         index = self._selected_profile_index()
         if index < 0:
             return
@@ -905,39 +907,41 @@ class AirframesDialog(QDialog):
         self._profiles[index] = profile
         self._save_profiles()
 
-    def _remove_profile(self):
+    def _remove_profile(self) -> None:
         index = self._selected_profile_index()
         if index < 0:
             return
         self._profiles.pop(index)
         self._save_profiles()
 
-    def _save_profiles(self):
+    def _save_profiles(self) -> None:
         self._action("/api/airframes", {"profiles": self._profiles})
 
-    def _remove_api_key(self):
+    def _remove_api_key(self) -> None:
         self.api_key.clear()
         self._action("/api/airframes", {"lookup_enabled": False, "api_key": ""})
 
-    def _browse_catalog(self):
+    def _browse_catalog(self) -> None:
         from .native_airframes_catalog import AirframesCatalogDialog
         dialog = AirframesCatalogDialog(self.invoke, self)
         dialog.exec()
         dialog.deleteLater()
 
-    def _save_airframes(self):
+    def _save_airframes(self) -> None:
         data: dict[str, bool | str] = {"share_enabled": self.share_enabled.isChecked(),
                                       "lookup_enabled": self.lookup_enabled.isChecked()}
         if self.api_key.text():
             data["api_key"] = self.api_key.text()
         self._action("/api/airframes", data, clear_key=bool(data.get("api_key")))
 
-    def _action(self, path, data, *, devices=False, serial_ports=False, clear_key=False):
+    def _action(self, path: str, data: dict[str, Any] | None, *, devices: bool = False,
+                serial_ports: bool = False, clear_key: bool = False) -> None:
         self.invoke(path, data, self._action_done(devices=devices, serial_ports=serial_ports,
                                                   clear_key=clear_key))
 
-    def _action_done(self, *, devices=False, serial_ports=False, clear_key=False):
-        def done(result, error=None):
+    def _action_done(self, *, devices: bool = False, serial_ports: bool = False,
+                     clear_key: bool = False) -> Callable[..., None]:
+        def done(result: dict[str, Any] | None, error: Exception | None = None) -> None:
             if not self._visible:
                 return
             if devices:
@@ -955,14 +959,14 @@ class AirframesDialog(QDialog):
             self.refresh()
         return done
 
-    def showEvent(self, event):
+    def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._visible = True
         self.refresh()
         self.refresh_status()
         self._status_timer.start()
 
-    def hideEvent(self, event):
+    def hideEvent(self, event: QHideEvent) -> None:
         self._visible = False
         self._status_timer.stop()
         super().hideEvent(event)

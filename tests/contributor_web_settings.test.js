@@ -5,6 +5,23 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync('src/frw/web/app.js', 'utf8');
+{
+  const begin = source.indexOf('function expandStatusFields(');
+  const end = source.indexOf('async function api(', begin);
+  assert.ok(begin >= 0 && end > begin);
+  const expand = vm.runInNewContext(source.slice(begin, end) + '\nexpandStatusFields');
+  const original = {icao:'ABC123',field_times:{track:1}};
+  const packed = {icao:'DEF456',field_groups:[[0,1.2,'Mode S',['latitude','longitude']],
+    [1,0,'SBS',['callsign','__proto__']]]};
+  expand({aircraft:[original,packed]});
+  assert.deepEqual(original,{icao:'ABC123',field_times:{track:1}});
+  assert.deepEqual(Object.keys(packed).sort(),['field_ages','field_sources','field_times','icao']);
+  assert.equal(packed.field_times.latitude,0);
+  assert.equal(packed.field_ages.longitude,1.2);
+  assert.equal(packed.field_sources.callsign,'SBS');
+  assert.equal(packed.field_sources.__proto__,'SBS');
+  assert.equal(packed.field_ages.callsign,0);
+}
 const html = fs.readFileSync('src/frw/web/index.html', 'utf8');
 const descriptorStart = source.indexOf('const fieldNames={};');
 const descriptorEnd = source.indexOf('const nullable=', descriptorStart);

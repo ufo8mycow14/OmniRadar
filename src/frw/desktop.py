@@ -1,66 +1,80 @@
 """Native Qt desktop. No web engine, browser process, or HTTP transport."""
 from __future__ import annotations
+
 import csv
 import json
 import math
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from typing import Any
-from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSettings, QRect
-from PySide6.QtGui import QAction, QActionGroup, QIcon, QPixmap, QPainter, QColor, QBrush, QShortcut, QKeySequence, QPolygonF
-from PySide6.QtCore import QPointF
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-    QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QLineEdit, QFrame, QSizePolicy,
-    QAbstractItemView, QHeaderView, QDockWidget, QTabWidget, QFileDialog, QToolBar, QComboBox, QCheckBox, QDialog, QSystemTrayIcon, QMenu)
-from . import PRODUCT, TAGLINE
-from .control import Controller
-from .native_map import NativeMap
-from .native_details import NativeAircraftDetails
-from .native_workspace import add_workspace_dock
-from .native_workspace_pages import NativeWorkspacePages
-from .native_panel_menu import install_panel_arrangement
-from .native_acars import AcarsFeedPanel
-from .native_marine import MarinePanel
-from .marine_exchange import PARTNERS
-from .native_aircraft_columns import install_aircraft_columns
-from .native_pages import NativePages
-from .native_settings import SettingsWindow, ShipAlertPage, fit_dialog
-from .native_receiver_tools import ReceiverViewsDialog
-from .native_reception import PulseChart, PulseDialog, ToolbarLabel, pulse_colour
-from .native_console import JournalDialog, Tool, ToolFinder
-from .features import FEATURE_DEFAULT, matches
-from .conflicts import evaluate_conflicts
+
+from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QSettings, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QAction, QActionGroup, QBrush, QCloseEvent, QColor, QIcon, QKeySequence, QPainter, QPixmap,
+    QPolygonF, QResizeEvent, QScreen, QShortcut, QShowEvent,
+)
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDockWidget, QFileDialog, QFrame,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QPushButton, QSizePolicy,
+    QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QToolBar, QVBoxLayout, QWidget,
+)
+
+from . import PRODUCT, PROJECT_URL, TAGLINE, __version__
 from .aircraft_symbols import FIREFIGHTING_ROLES, firefighting_role
-from .display import (DISPLAY_DEFAULT, bearing_suffix, display_bearing, distance_bearing, emergency_text, format_altitude,
-    format_distance, format_seen, format_speed, format_track, format_vertical_rate,
-    is_emergency, quick_match, sort_rows)
-from .native_symbols import AircraftSymbolGuide
-from .native_updates import UpdateManager, UpdateDialog
+from .airport_paths import (
+    WIND_DIRECTIONS, airport_runways, nearest_bundled_airports, runways_for_wind, track_matches_filter,
+)
+from .app_icon import create_app_icon
+from .conflicts import evaluate_conflicts
+from .control import Controller
+from .display import (
+    DISPLAY_DEFAULT, bearing_suffix, display_bearing, distance_bearing, emergency_text, format_altitude,
+    format_distance, format_seen, format_speed, format_track, format_vertical_rate, is_emergency,
+    quick_match, sort_rows,
+)
+from .features import FEATURE_DEFAULT, matches
 from .fr24_api import Fr24Overlay
 from .fr24_display import merge_display_rows
-from .radarcape_display import merge_radarcape_display_rows
-from .native_fr24 import Fr24Dialog
-from .native_fr24_catalog import Fr24CatalogDialog
+from .instance import ProfileInstance
+from .marine_exchange import PARTNERS
+from .native_acars import AcarsFeedPanel
+from .native_aircraft_columns import install_aircraft_columns
 from .native_airframes import AirframesDialog
 from .native_api_data import ApiDataDialog
-from .waypoints import WaypointStore
+from .native_console import JournalDialog, Tool, ToolFinder
+from .native_details import NativeAircraftDetails
+from .native_features import (
+    AirportDialog, AlertsPage, FeatureModel, FeaturePreferences, FilterDialog, StatisticsPage, describe,
+)
+from .native_fr24 import Fr24Dialog
+from .native_fr24_catalog import Fr24CatalogDialog
+from .native_map import NativeMap
+from .native_marine import MarinePanel
+from .native_pages import NativePages
+from .native_panel_menu import install_panel_arrangement
+from .native_receiver_tools import ReceiverViewsDialog
+from .native_reception import PulseChart, PulseDialog, ToolbarLabel, pulse_colour
+from .native_settings import SettingsWindow, ShipAlertPage, fit_dialog
+from .native_support import AboutDialog, HelpDialog, PracticeDialog
+from .native_symbols import AircraftSymbolGuide
+from .native_updates import UpdateDialog, UpdateManager
 from .native_waypoints import WaypointDialog
-from .airport_paths import (WIND_DIRECTIONS, airport_runways, nearest_bundled_airports,
-    runways_for_wind, track_matches_filter)
 from .native_weather import MarineWeatherCard, WeatherCard
-from .app_icon import create_app_icon
-from .native_features import (FeatureModel, FilterDialog, StatisticsPage, AlertsPage, FeaturePreferences,
-    AirportDialog, describe)
-from .native_support import HelpDialog, PracticeDialog, AboutDialog
+from .native_workspace import add_workspace_dock
+from .native_workspace_pages import NativeWorkspacePages
+from .radarcape_display import merge_radarcape_display_rows
+from .reception import Reception
+from .runtime import Receiver
 from .support import support_summary
-from . import PROJECT_URL, __version__
+from .waypoints import WaypointStore
 
 
 class OperationError(Exception):
-    def __init__(self, message, status=500):
+    def __init__(self, message: str, status: int = 500) -> None:
         super().__init__(message)
         self.status = status
 
@@ -68,22 +82,23 @@ class OperationError(Exception):
 class Dispatcher(QObject):
     completed = Signal(object, object, object)
 
-    def __init__(self, controller, parent=None):
+    def __init__(self, controller: Controller, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.controller = controller
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='desktop')
         self.mutations = ThreadPoolExecutor(max_workers=1, thread_name_prefix='operations')
         self.lookups = ThreadPoolExecutor(max_workers=2, thread_name_prefix='aircraft-enrichment')
         self.photos = ThreadPoolExecutor(max_workers=2, thread_name_prefix='aircraft-photo')
-        self.pending_photo = None
-        self.pending_enrichment = None
+        self.pending_photo: Future[None] | None = None
+        self.pending_enrichment: Future[None] | None = None
         self.closed = False
         self.completed.connect(self._deliver)
 
-    def invoke(self, path, data=None, callback=None):
+    def invoke(self, path: str, data: dict[str, Any] | None = None,
+               callback: Callable[..., None] | None = None) -> None:
         if self.closed:
             return
-        def run():
+        def run() -> None:
             try:
                 result = self.controller.execute(path, 'GET' if data is None else 'POST', data)
                 if result.status >= 400:
@@ -106,21 +121,21 @@ class Dispatcher(QObject):
         else:
             (self.pool if data is None else self.mutations).submit(run)
 
-    def cancel_queued_photo(self):
+    def cancel_queued_photo(self) -> None:
         if self.pending_photo is not None:
             self.pending_photo.cancel()
             self.pending_photo = None
 
-    def cancel_queued_enrichment(self):
+    def cancel_queued_enrichment(self) -> None:
         if self.pending_enrichment is not None:
             self.pending_enrichment.cancel()
             self.pending_enrichment = None
 
-    def _deliver(self, callback, value, error):
+    def _deliver(self, callback: Callable[..., None] | None, value: Any, error: Exception | None) -> None:
         if callback is not None:
             callback(value, error)
 
-    def finish(self):
+    def finish(self) -> None:
         self.closed = True
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.mutations.shutdown(wait=False, cancel_futures=True)
@@ -128,7 +143,7 @@ class Dispatcher(QObject):
         self.photos.shutdown(wait=False, cancel_futures=True)
 
 
-def _control_icon(kind):
+def _control_icon(kind: str) -> QIcon:
     pixmap = QPixmap(18, 18)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
@@ -148,7 +163,7 @@ class AircraftWindow(QMainWindow):
     dockRequested = Signal()
     fullscreenChanged = Signal(bool)
 
-    def __init__(self, parent):
+    def __init__(self, parent: QWidget | None) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self.setWindowTitle('Aircraft — OmniRadar')
         icon = parent.windowIcon() if parent is not None and not parent.windowIcon().isNull() else create_app_icon()
@@ -159,18 +174,18 @@ class AircraftWindow(QMainWindow):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(callback)
 
-    def toggle_fullscreen(self):
+    def toggle_fullscreen(self) -> None:
         self.exit_fullscreen() if self.isFullScreen() else self.showFullScreen()
 
-    def exit_fullscreen(self):
+    def exit_fullscreen(self) -> None:
         if self.isFullScreen():
             self.showNormal()
 
-    def changeEvent(self, event):
+    def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
         self.fullscreenChanged.emit(self.isFullScreen())
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent) -> None:
         event.ignore()
         self.dockRequested.emit()
 
@@ -179,21 +194,22 @@ class AircraftDetailsWindow(QMainWindow):
     """Host the selected-aircraft panel on another screen without copying it."""
     dockRequested = Signal()
 
-    def __init__(self, parent):
+    def __init__(self, parent: QWidget | None) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self.setWindowTitle('Aircraft details — OmniRadar')
-        self.setWindowIcon(parent.windowIcon())
+        if parent is not None:
+            self.setWindowIcon(parent.windowIcon())
         self.setMinimumSize(600, 440)
         self.resize(760, 760)
         self.setAccessibleName('Detached aircraft details')
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent) -> None:
         event.ignore()
         self.dockRequested.emit()
 
 
 class OmniRadarWindow(QMainWindow):
-    def __init__(self, receiver, instance=None):
+    def __init__(self, receiver: Receiver, instance: ProfileInstance | None = None) -> None:
         super().__init__()
         self.receiver, self.instance = receiver, instance
         self.config = receiver.settings.public()
@@ -202,9 +218,9 @@ class OmniRadarWindow(QMainWindow):
         self.last_status: dict[str, Any] = {}
         self.fr24_overlay = Fr24Overlay(receiver.settings.directory)
         self._browsing_api = False
-        self._merged_rows = None
-        self._radarcape_rows = []
-        self.conflicts: dict[str, Any] = {'alerts': {}, 'assessed': 0, 'unassessed': 0, 'pairs': 0}
+        self._merged_rows: list[dict[str, Any]] | None = None
+        self._radarcape_rows: list[dict[str, Any]] = []
+        self.conflicts: Mapping[str, Any] = {'alerts': {}, 'assessed': 0, 'unassessed': 0, 'pairs': 0}
         self._poll_pending = self._detail_pending = self._action_pending = False
         self._poll_started = 0.0
         self._status_missing = False
@@ -212,33 +228,32 @@ class OmniRadarWindow(QMainWindow):
         self._api_details_active = False
         self._enrichment_generation = 0
         self._enrichment_icao = ''
-        self._enrichment_revision = None
+        self._enrichment_revision: int | None = None
         self._enrichment_requested_icao = ''
         self._refresh_after_action = False
         self._details_width_set = False
         self._closing = self._can_close = False
-        self._poll_notice = None
+        self._poll_notice: str | None = None
         self.features = dict(FEATURE_DEFAULT)
         self._search_text = ''
-        self._sort_key = None
+        self._sort_key: str | None = None
         self._sort_reverse = False
-        self.aircraft_window = None
-        self.aircraft_details_window = None
+        self.aircraft_window: QDockWidget | None = None
+        self.aircraft_details_window: QDockWidget | None = None
         self._details_detached_preference = False
-        self.receiver_views = None
-        self.airframes_dialog = None
-        self.api_data_dialog = None
+        self.receiver_views: ReceiverViewsDialog | None = None
+        self.airframes_dialog: AirframesDialog | None = None
+        self.api_data_dialog: ApiDataDialog | None = None
         self._ui_settings = self._open_ui_settings(receiver.settings.directory)
         self._airport_paths_file = Path(receiver.settings.directory) / 'airport-paths-ui.json'
-        self._airport_path_states: dict[str, dict] = {}
-        self._airport_path_data: dict[str, dict] = {}
+        self._airport_path_states: dict[str, dict[str, Any]] = {}
+        self._airport_path_data: dict[str, dict[str, Any]] = {}
         self._airport_path_inflight: set[str] = set()
         self._selected_path_airport = ''
         self._paths_hours = 168
         self._load_airport_path_state()
-        self._seen_alerts = set()
-        self._notification_events = {}
-        self.tray = None
+        self._seen_alerts: set[str] = set()
+        self.tray: QSystemTrayIcon | None = None
         self.controller = Controller(receiver, lambda: None)
         self.dispatcher = Dispatcher(self.controller, self)
         self.feature_model = FeatureModel(self.dispatcher.invoke,self) if hasattr(receiver,'activity') else None
@@ -283,7 +298,7 @@ class OmniRadarWindow(QMainWindow):
         if self.config.get('autostart_receiver'):
             QTimer.singleShot(100, lambda: self.operation('start'))
 
-    def _build(self):
+    def _build(self) -> None:
         self.setDockNestingEnabled(True)
         self.tabs = QTabWidget()
         self.workspace_center = QWidget()
@@ -314,8 +329,8 @@ class OmniRadarWindow(QMainWindow):
         self.receiver_toolbar.addWidget(self.tools_button)
         self.receiver_toolbar.addWidget(self.start_button)
         self.receiver_toolbar.addWidget(self.stop_button)
-        self.pulse_dialog = None
-        self._current_pulse = None
+        self.pulse_dialog: PulseDialog | None = None
+        self._current_pulse: Reception | None = None
         self.pulse_button = QPushButton('Station pulse')
         self.pulse_button.setToolTip('Inspect reception and copy a summary (Ctrl+Shift+H)')
         self.pulse_button.clicked.connect(self._open_pulse)
@@ -427,7 +442,8 @@ class OmniRadarWindow(QMainWindow):
             self.preset_combo.addItem('All aircraft', None)
             self.preset_combo.activated.connect(self.choose_preset)
             controls.addWidget(self.preset_combo, 1)
-            controls.addWidget(self._feature_button('Clear', lambda: self.feature_model.save({'filter_enabled': False})))
+            save_filter = self.feature_model.save
+            controls.addWidget(self._feature_button('Clear', lambda: save_filter({'filter_enabled': False})))
             controls.addWidget(self._feature_button('Alert for selected aircraft…', self._alert_for_selection))
             self.filter_status = QLabel('All received aircraft')
             self.filter_status.setTextFormat(Qt.TextFormat.PlainText)
@@ -531,8 +547,8 @@ class OmniRadarWindow(QMainWindow):
             self, 'ACARS messages', 'workspace.acars', self.acars_panel,
             Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=340)
         self.acars_dock.visibilityChanged.connect(self._acars_dock_visibility_changed)
-        self._marine_feed = {}
-        self._marine_started = None
+        self._marine_feed: dict[str, Any] = {}
+        self._marine_started: float | None = None
         self.ships = MarinePanel(self._ui_settings)
         self.messages = MarinePanel(self._ui_settings, messages=True)
         self.ships_dock = add_workspace_dock(self, 'Shipping', 'workspace.ships', self.ships,
@@ -583,8 +599,8 @@ class OmniRadarWindow(QMainWindow):
                      self.acars_dock, self.information_dock, self.paths_dock,
                      self.ships_dock, self.messages_dock):
             self._workspace_menu.addAction(dock.toggleViewAction())
-        for dock in self.workspace_pages.docks():
-            self._workspace_menu.addAction(dock.toggleViewAction())
+        for page_dock in self.workspace_pages.docks():
+            self._workspace_menu.addAction(page_dock.toggleViewAction())
         self.acars_dock.raise_()
         install_panel_arrangement(self._workspace_menu, self)
         self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
@@ -704,7 +720,7 @@ class OmniRadarWindow(QMainWindow):
         self.update_button.clicked.connect(self.open_updates)
         self.statusBar().addPermanentWidget(self.update_button)
         support_menu = self.menuBar().addMenu('&Support')
-        for title, callback, shortcut in [
+        for title, support_callback, shortcut in [
             ('Software updates…', self.open_updates, ''),
             ('Search help…', self.open_help, 'F1'),
             ('Practice with dummy data…', lambda: PracticeDialog(self).exec(), ''),
@@ -716,14 +732,14 @@ class OmniRadarWindow(QMainWindow):
             action = QAction(title, self)
             if shortcut:
                 action.setShortcut(shortcut)
-            action.triggered.connect(callback)
+            action.triggered.connect(support_callback)
             support_menu.addAction(action)
         self._restore_ui_state()
         for screen in QApplication.screens():
             screen.availableGeometryChanged.connect(self._details_screen_geometry_changed)
 
     @staticmethod
-    def _open_ui_settings(directory):
+    def _open_ui_settings(directory: Path | str) -> QSettings:
         import os
         ui_path = Path(directory) / 'ui-state.ini'
         migrate_legacy = os.name == 'nt' and not ui_path.exists()
@@ -747,7 +763,7 @@ class OmniRadarWindow(QMainWindow):
                 pass
         return settings
 
-    def _handle_escape(self):
+    def _handle_escape(self) -> None:
         for dock in (self.map_dock, self.aircraft_dock, self.acars_dock, self.details_dock,
                      self.information_dock, self.paths_dock, self.ships_dock, self.messages_dock):
             if dock.isFloating() and dock.isFullScreen():
@@ -759,14 +775,14 @@ class OmniRadarWindow(QMainWindow):
         elif self.selected:
             self.clear_selection()
 
-    def _set_fullscreen(self, fullscreen):
+    def _set_fullscreen(self, fullscreen: bool) -> None:
         if fullscreen:
             self.showFullScreen()
         elif self.isFullScreen():
             self.showNormal()
         self._fullscreen_action.setChecked(self.isFullScreen())
 
-    def _toggle_active_fullscreen(self):
+    def _toggle_active_fullscreen(self) -> None:
         active = QApplication.activeWindow()
         if isinstance(active, QDockWidget) and active.isFloating():
             if active.isFullScreen():
@@ -776,13 +792,13 @@ class OmniRadarWindow(QMainWindow):
             return
         self._set_fullscreen(not self.isFullScreen())
 
-    def _toggle_detached_list(self):
+    def _toggle_detached_list(self) -> None:
         self._set_list_detached(not self.aircraft_dock.isFloating())
 
-    def _toggle_aircraft_fullscreen(self):
+    def _toggle_aircraft_fullscreen(self) -> None:
         self.aircraft_dock.toggle_fullscreen()
 
-    def _set_list_detached(self, detached, *, restore_saved_geometry=False):
+    def _set_list_detached(self, detached: bool, *, restore_saved_geometry: bool = False) -> None:
         if self._closing or bool(detached) == self.aircraft_dock.isFloating():
             return
         self.aircraft_dock.setFloating(bool(detached))
@@ -801,12 +817,12 @@ class OmniRadarWindow(QMainWindow):
                                       else 'Float the Aircraft panel in a separate window')
         self._detach_action.setChecked(bool(detached))
 
-    def _save_aircraft_geometry(self):
+    def _save_aircraft_geometry(self) -> None:
         if self.aircraft_dock is not None and self.aircraft_dock.isFloating():
             self._ui_settings.setValue('airspace/detachedGeometry', self.aircraft_dock.saveGeometry())
             self._ui_settings.setValue('airspace/detachedScreen', self.aircraft_dock.screen().name())
 
-    def _populate_screen_menu(self):
+    def _populate_screen_menu(self) -> None:
         self._screen_menu.clear()
         for number, screen in enumerate(QApplication.screens(), 1):
             area = screen.geometry()
@@ -815,7 +831,7 @@ class OmniRadarWindow(QMainWindow):
             action.setChecked(self.aircraft_dock.isFloating() and self.aircraft_dock.screen() is screen)
             action.triggered.connect(lambda checked=False, target=screen: self._move_aircraft_to_screen(target))
 
-    def _move_aircraft_to_screen(self, screen):
+    def _move_aircraft_to_screen(self, screen: QScreen) -> None:
         window = self.aircraft_dock
         if window is None or not window.isFloating() or screen not in QApplication.screens():
             return
@@ -836,7 +852,7 @@ class OmniRadarWindow(QMainWindow):
         window.raise_()
         window.activateWindow()
 
-    def _screen_removed(self, screen):
+    def _screen_removed(self, screen: QScreen) -> None:
         remaining = [item for item in QApplication.screens() if item is not screen]
         if not remaining:
             if self.aircraft_dock.isFloating():
@@ -857,10 +873,10 @@ class OmniRadarWindow(QMainWindow):
             self.aircraft_details_window = None
             self.details.set_detached(False)
 
-    def _toggle_detached_details(self):
+    def _toggle_detached_details(self) -> None:
         self._set_details_detached(not self.details_dock.isFloating())
 
-    def _set_details_detached(self, detached, *, restore_saved_geometry=False):
+    def _set_details_detached(self, detached: bool, *, restore_saved_geometry: bool = False) -> None:
         if self._closing or bool(detached) == self.details_dock.isFloating():
             return
         self.details_dock.setFloating(bool(detached))
@@ -875,18 +891,19 @@ class OmniRadarWindow(QMainWindow):
         self._ui_settings.setValue('details/detached', self._details_detached_preference)
         self._ui_settings.sync()
 
-    def _saved_details_screen(self):
+    def _saved_details_screen(self) -> QScreen | None:
         name = self._ui_settings.value('details/detachedScreen', '')
         return next((screen for screen in QApplication.screens() if screen.name() == name),
                     QApplication.primaryScreen())
 
-    def _saved_details_screen_for(self, key):
+    def _saved_details_screen_for(self, key: str) -> QScreen | None:
         name = self._ui_settings.value(f'{key}/detachedScreen', '')
         return next((screen for screen in QApplication.screens() if screen.name() == name),
                     QApplication.primaryScreen())
 
     @staticmethod
-    def _normalise_dock_frame(frame: QRect, screens, preferred_name=''):
+    def _normalise_dock_frame(frame: QRect, screens: Sequence[QScreen],
+                              preferred_name: str = '') -> tuple[QRect, QScreen | None]:
         screens = list(screens or [])
         if not screens:
             return frame, None
@@ -907,13 +924,13 @@ class OmniRadarWindow(QMainWindow):
         return QRect(left, top, width, height), target
 
     @staticmethod
-    def _set_dock_screen(window, screen):
+    def _set_dock_screen(window: QWidget, screen: QScreen | None) -> None:
         handle = window.windowHandle()
         if screen is not None and handle is not None and handle.screen() is not screen:
             handle.setScreen(screen)
 
     @staticmethod
-    def _set_dock_frame_geometry(window, frame):
+    def _set_dock_frame_geometry(window: QWidget, frame: QRect) -> None:
         handle = window.windowHandle()
         margins = handle.frameMargins() if handle is not None else None
         if margins is None:
@@ -926,7 +943,7 @@ class OmniRadarWindow(QMainWindow):
         window.setGeometry(QRect(frame.left() + left, frame.top() + top, width, height))
 
     @staticmethod
-    def _fit_details_window(window, screen, *, screens=None):
+    def _fit_details_window(window: QWidget, screen: QScreen | None, *, screens: Sequence[QScreen] | None = None) -> None:
         connected = list(screens if screens is not None else QApplication.screens())
         preferred_name = screen.name() if screen is not None else ''
         frame, target = OmniRadarWindow._normalise_dock_frame(
@@ -934,17 +951,17 @@ class OmniRadarWindow(QMainWindow):
         OmniRadarWindow._set_dock_screen(window, target)
         OmniRadarWindow._set_dock_frame_geometry(window, frame)
 
-    def _workspace_docks(self):
+    def _workspace_docks(self) -> list[QDockWidget]:
         docks = (self.map_dock, self.aircraft_dock, self.details_dock,
                  self.acars_dock, self.information_dock, self.paths_dock,
                  self.ships_dock, self.messages_dock, *self.workspace_pages.docks())
         return list(dict.fromkeys(dock for dock in docks if dock is not None))
 
     @staticmethod
-    def _dock_placement_key(dock):
+    def _dock_placement_key(dock: QDockWidget) -> str:
         return f'workspace/docks/{dock.objectName()}'
 
-    def _save_dock_placements(self):
+    def _save_dock_placements(self) -> None:
         for dock in self._workspace_docks():
             if not dock.isFloating():
                 continue
@@ -953,7 +970,7 @@ class OmniRadarWindow(QMainWindow):
             self._ui_settings.setValue(key + '/frame', dock.frameGeometry())
             self._ui_settings.setValue(key + '/geometry', dock.saveGeometry())
 
-    def _restore_dock_placements(self):
+    def _restore_dock_placements(self) -> None:
         for dock in self._workspace_docks():
             if not dock.isFloating():
                 continue
@@ -968,12 +985,12 @@ class OmniRadarWindow(QMainWindow):
             else:
                 self._fit_details_window(dock, dock.screen())
 
-    def _save_details_geometry(self):
+    def _save_details_geometry(self) -> None:
         if self.details_dock is not None and self.details_dock.isFloating():
             self._ui_settings.setValue('details/detachedGeometry', self.details_dock.saveGeometry())
             self._ui_settings.setValue('details/detachedScreen', self.details_dock.screen().name())
 
-    def _move_details_to_screen(self, screen):
+    def _move_details_to_screen(self, screen: QScreen) -> None:
         window = self.aircraft_details_window
         if window is None or screen not in QApplication.screens():
             return
@@ -994,12 +1011,12 @@ class OmniRadarWindow(QMainWindow):
         else:
             window.show()
 
-    def _details_screen_geometry_changed(self, _geometry):
+    def _details_screen_geometry_changed(self, _geometry: QRect) -> None:
         for dock in self._workspace_docks():
             if dock is not None and dock.isFloating():
                 self._fit_details_window(dock, None)
 
-    def _aircraft_dock_visibility_changed(self, visible):
+    def _aircraft_dock_visibility_changed(self, visible: bool) -> None:
         if not visible and self.aircraft_dock.isFloating():
             self.aircraft_dock.setFloating(False)
             self.aircraft_window = None
@@ -1009,7 +1026,7 @@ class OmniRadarWindow(QMainWindow):
         if hasattr(self, 'map'):
             self.map.list_button.setChecked(visible)
 
-    def _acars_dock_visibility_changed(self, visible):
+    def _acars_dock_visibility_changed(self, visible: bool) -> None:
         if visible:
             self._refresh_acars_feed()
 
@@ -1063,13 +1080,13 @@ class OmniRadarWindow(QMainWindow):
         started = time.monotonic()
         self._marine_started = started
 
-        def received(feed, error):
+        def received(feed: dict[str, Any] | None, error: Exception | None) -> None:
             if self._marine_started != started:
                 return
             self._marine_started = None
             if self._closing:
                 return
-            if error or time.monotonic() - started >= 8:
+            if error or not isinstance(feed, dict) or time.monotonic() - started >= 8:
                 self._render_marine({'error': 'Shipping unavailable. Waiting for a new report.'})
             else:
                 self._render_marine(feed)
@@ -1084,27 +1101,27 @@ class OmniRadarWindow(QMainWindow):
         self.ships.set_feed(feed)
         self.messages.set_feed(feed)
 
-    def _details_dock_visibility_changed(self, visible):
+    def _details_dock_visibility_changed(self, visible: bool) -> None:
         if not visible and self.details_dock.isFloating():
             self.details_dock.setFloating(False)
             self.aircraft_details_window = None
             self._details_detached_preference = False
             self.details.set_detached(False)
 
-    def _refresh_acars_feed(self):
+    def _refresh_acars_feed(self) -> None:
         if self._closing or not self.acars_dock.isVisible() or getattr(self, '_acars_pending', False):
             return
         self._acars_pending = True
         self.dispatcher.invoke('/api/acars/feed', callback=self._acars_feed_received)
 
-    def _acars_feed_received(self, feed, error):
+    def _acars_feed_received(self, feed: dict[str, Any] | None, error: Exception | None) -> None:
         self._acars_pending = False
         if error is not None:
             self.acars_panel.set_error(str(error))
         elif feed is not None:
             self.acars_panel.set_feed(feed)
 
-    def _select_aircraft_from_acars(self, icao):
+    def _select_aircraft_from_acars(self, icao: str) -> None:
         key = str(icao or '').strip().upper()
         if not key or not any(str(row.get('icao') or '').strip().upper() == key for row in self.rows):
             self.statusBar().showMessage('This message has no aircraft in the current received-aircraft list.', 7000)
@@ -1114,7 +1131,7 @@ class OmniRadarWindow(QMainWindow):
         self.details_dock.show()
         self.details_dock.raise_()
 
-    def _find_aircraft(self):
+    def _find_aircraft(self) -> None:
         self.map_dock.show()
         self.aircraft_dock.show()
         if self.aircraft_dock.isFloating():
@@ -1123,21 +1140,21 @@ class OmniRadarWindow(QMainWindow):
         self.search_box.setFocus()
         self.search_box.selectAll()
 
-    def open_help(self):
+    def open_help(self) -> None:
         dialog = HelpDialog(self)
         dialog.exec()
 
-    def copy_support(self, text):
+    def copy_support(self, text: str) -> None:
         QApplication.clipboard().setText(text)
         self.statusBar().showMessage('Copied to clipboard. Nothing submitted.', 7000)
 
     @staticmethod
-    def _feature_button(title,callback):
+    def _feature_button(title: str,callback: Callable[..., None]) -> QPushButton:
         result=QPushButton(title)
         result.clicked.connect(lambda checked=False:callback())
         return result
 
-    def _layout_top_status(self):
+    def _layout_top_status(self) -> None:
         if not hasattr(self, 'top_status'):
             return
         controls = sum(button.sizeHint().width() for button in (self.traffic, self.tools_button, self.start_button, self.stop_button, self.pulse_button))
@@ -1161,16 +1178,16 @@ class OmniRadarWindow(QMainWindow):
         self.top_status.updateGeometry()
         self.receiver_toolbar.updateGeometry()
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._layout_top_status()
 
-    def showEvent(self, event):
+    def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         if getattr(self, '_workspace_first_layout', False):
             QTimer.singleShot(120, self._size_first_workspace)
 
-    def _set_list_collapsed(self, collapsed):
+    def _set_list_collapsed(self, collapsed: bool) -> None:
         self._list_collapsed = bool(collapsed)
         self.aircraft_dock.setVisible(not collapsed)
         if hasattr(self, '_table_action'):
@@ -1178,22 +1195,22 @@ class OmniRadarWindow(QMainWindow):
         if hasattr(self, 'map'):
             self.map.list_button.setChecked(not collapsed)
 
-    def _toggle_list_panel(self):
+    def _toggle_list_panel(self) -> None:
         self._set_list_collapsed(not self._list_collapsed)
 
-    def _display(self):
+    def _display(self) -> dict[str, Any]:
         return {**DISPLAY_DEFAULT, **(self.features.get('display') or {})}
 
-    def _station(self):
+    def _station(self) -> tuple[float, float] | None:
         lat, lon = self.config.get('latitude'), self.config.get('longitude')
         return (lat, lon) if lat is not None and lon is not None else None
 
-    def _search_changed(self, text):
+    def _search_changed(self, text: str) -> None:
         self._search_text = text or ''
         self._update_positions()
         self._update_table()
 
-    def _sort_by_column(self, column):
+    def _sort_by_column(self, column: int) -> None:
         key = self._table_columns[column]
         if key == 'position':
             return
@@ -1205,7 +1222,7 @@ class OmniRadarWindow(QMainWindow):
             column, Qt.SortOrder.DescendingOrder if self._sort_reverse else Qt.SortOrder.AscendingOrder)
         self._update_table()
 
-    def _update_table_headers(self):
+    def _update_table_headers(self) -> None:
         metric = self._display()['units'] == 'metric'
         self.table.setHorizontalHeaderLabels([
             'Callsign', 'ICAO', 'Registration', 'Aircraft type',
@@ -1215,18 +1232,21 @@ class OmniRadarWindow(QMainWindow):
             'Distance (km)' if metric else 'Distance (NM)',
             'Bearing ' + bearing_suffix(self._display()), 'Seen', 'Position'])
 
-    def _restore_ui_state(self):
+    def _restore_ui_state(self) -> None:
         try:
             saved_view = self._ui_settings.value('airspace/view', 'atc')
-            self.map.air_view = saved_view if saved_view in self.map.view_buttons else 'atc'
+            self.map.air_view = saved_view if isinstance(saved_view, str) and saved_view in self.map.view_buttons else 'atc'
             self.traffic.setCurrentIndex(max(0, self.traffic.findData(self._ui_settings.value('airspace/traffic', 'air'))))
-            self.map.set_view(self._ui_settings.value('airspace/sea-view', 'marine')
-                              if self.traffic.currentData() == 'sea' else self.map.air_view)
+            sea_view = self._ui_settings.value('airspace/sea-view', 'marine')
+            if not isinstance(sea_view, str) or sea_view not in self.map.view_buttons:
+                sea_view = 'marine'
+            self.map.set_view(sea_view if self.traffic.currentData() == 'sea' else self.map.air_view)
             geometry = self._ui_settings.value('window/geometry')
             if geometry:
                 self.restoreGeometry(geometry)
             state = self._ui_settings.value('window/state')
-            workspace_saved = int(self._ui_settings.value('workspace/version', 0) or 0) >= 1
+            version = self._ui_settings.value('workspace/version', 0)
+            workspace_saved = re.fullmatch(r'0*[1-9][0-9]*', str(version)) is not None
             self._legacy_workspace_state = not workspace_saved
             if state and workspace_saved:
                 self.restoreState(state)
@@ -1263,7 +1283,7 @@ class OmniRadarWindow(QMainWindow):
         except Exception:
             pass  # a corrupt UI preference must never block startup
 
-    def _size_first_workspace(self):
+    def _size_first_workspace(self) -> None:
         if self._closing or not self.isVisible() or not getattr(self, '_workspace_first_layout', False):
             return
         if self.map_dock.isFloating() or self.aircraft_dock.isFloating():
@@ -1283,7 +1303,7 @@ class OmniRadarWindow(QMainWindow):
         )
         self._workspace_first_layout = False
 
-    def _save_ui_state(self):
+    def _save_ui_state(self) -> None:
         try:
             self._ui_settings.setValue('window/geometry', self.saveGeometry())
             self._ui_settings.setValue('window/state', self.saveState())
@@ -1302,7 +1322,7 @@ class OmniRadarWindow(QMainWindow):
         except Exception:
             pass
 
-    def _features_changed(self,config):
+    def _features_changed(self,config: dict[str, Any]) -> None:
         self.features=config
         self.preset_combo.blockSignals(True)
         self.preset_combo.clear();self.preset_combo.addItem('All aircraft',None)
@@ -1319,7 +1339,7 @@ class OmniRadarWindow(QMainWindow):
             self.clear_selection()
         self._update_positions();self._update_table()
 
-    def _sync_display_controls(self):
+    def _sync_display_controls(self) -> None:
         display = self._display()
         self.map.set_display(display)
         paths_on = bool(display.get('airport_paths', False))
@@ -1337,7 +1357,8 @@ class OmniRadarWindow(QMainWindow):
         self._push_airport_paths_to_map()
         self.map.refresh_overlays()
 
-    def _save_display_change(self, updates: dict, *, pending_message: str, on_saved=None):
+    def _save_display_change(self, updates: dict[str, Any], *, pending_message: str,
+                             on_saved: Callable[[], None] | None = None) -> None:
         if not self.feature_model:
             self.features['display'] = {**self._display(), **updates}
             self._sync_display_controls()
@@ -1353,9 +1374,9 @@ class OmniRadarWindow(QMainWindow):
         self.feature_model.save({'display': display}, on_saved=on_saved)
         self._sync_display_controls()
 
-    def _toggle_airport_paths(self, enabled: bool):
+    def _toggle_airport_paths(self, enabled: bool) -> None:
         flag = bool(enabled)
-        def saved():
+        def saved() -> None:
             if self.feature_model:
                 self.feature_preferences.display_airport_paths.setChecked(flag)
         self._save_display_change(
@@ -1386,7 +1407,7 @@ class OmniRadarWindow(QMainWindow):
             on_saved=saved,
         )
 
-    def _apply_weather_wind_flow(self, code: str, wind_code: str):
+    def _apply_weather_wind_flow(self, code: str, wind_code: str) -> None:
         code = str(code or '').strip().upper()
         wind_code = str(wind_code or '').strip().upper()
         if not code or not wind_code:
@@ -1406,7 +1427,7 @@ class OmniRadarWindow(QMainWindow):
             self._push_airport_paths_to_map()
             self._update_paths_status()
 
-    def _build_airport_paths_panel(self):
+    def _build_airport_paths_panel(self) -> None:
         self.paths_panel = QFrame()
         self.paths_panel.setObjectName('overlayPanel')
         outer = QVBoxLayout(self.paths_panel)
@@ -1508,7 +1529,7 @@ class OmniRadarWindow(QMainWindow):
             Qt.DockWidgetArea.RightDockWidgetArea, minimum_width=420)
         self.paths_dock.hide()
 
-    def _load_airport_path_state(self):
+    def _load_airport_path_state(self) -> None:
         try:
             if self._airport_paths_file.is_file():
                 payload = json.loads(self._airport_paths_file.read_text(encoding='utf-8'))
@@ -1534,7 +1555,7 @@ class OmniRadarWindow(QMainWindow):
         except (OSError, ValueError, TypeError):
             pass
 
-    def _save_airport_path_state(self):
+    def _save_airport_path_state(self) -> None:
         try:
             payload = {
                 'selected': self._selected_path_airport,
@@ -1545,7 +1566,7 @@ class OmniRadarWindow(QMainWindow):
         except OSError:
             pass
 
-    def _airport_path_state(self, code: str) -> dict:
+    def _airport_path_state(self, code: str) -> dict[str, Any]:
         key = str(code or '').strip().upper()
         if key not in self._airport_path_states:
             self._airport_path_states[key] = {
@@ -1559,8 +1580,8 @@ class OmniRadarWindow(QMainWindow):
             }
         return self._airport_path_states[key]
 
-    def _path_airports(self) -> list[dict]:
-        combined: list[dict] = []
+    def _path_airports(self) -> list[dict[str, Any]]:
+        combined: list[dict[str, Any]] = []
         seen: set[str] = set()
         for apt in (self.features.get('airports') or ()):
             code = str(apt.get('code') or '').strip().upper()
@@ -1576,7 +1597,7 @@ class OmniRadarWindow(QMainWindow):
                     combined.append({**apt, 'code': code, 'monitored': False})
         return combined
 
-    def _sync_airports_context(self):
+    def _sync_airports_context(self) -> None:
         airports = self._path_airports()
         self.map.set_airports(airports)
         if hasattr(self, 'weather_card'):
@@ -1585,7 +1606,7 @@ class OmniRadarWindow(QMainWindow):
             self._refresh_paths_airport_combo(airports)
             self._sync_paths_panel_controls()
 
-    def _refresh_paths_airport_combo(self, airports: list[dict] | None = None):
+    def _refresh_paths_airport_combo(self, airports: list[dict[str, Any]] | None = None) -> None:
         airports = self._path_airports() if airports is None else airports
         current = self._selected_path_airport
         self.paths_airport_combo.blockSignals(True)
@@ -1606,7 +1627,7 @@ class OmniRadarWindow(QMainWindow):
             self._selected_path_airport = ''
         self.paths_airport_combo.blockSignals(False)
 
-    def _ensure_default_airport_enabled(self):
+    def _ensure_default_airport_enabled(self) -> None:
         airports = self._path_airports()
         if not airports:
             return
@@ -1619,7 +1640,7 @@ class OmniRadarWindow(QMainWindow):
         self._refresh_paths_airport_combo(airports)
         self._sync_paths_panel_controls()
 
-    def _sync_paths_panel_controls(self):
+    def _sync_paths_panel_controls(self) -> None:
         code = self._selected_path_airport
         has_apt = bool(code)
         for widget in (self.paths_airport_enabled, self.paths_center_button, self.paths_mode_combo,
@@ -1644,7 +1665,7 @@ class OmniRadarWindow(QMainWindow):
         self._populate_paths_value_combo()
         self._update_paths_status()
 
-    def _populate_paths_value_combo(self):
+    def _populate_paths_value_combo(self) -> None:
         code = self._selected_path_airport
         if not code:
             self.paths_value_combo.hide()
@@ -1686,7 +1707,7 @@ class OmniRadarWindow(QMainWindow):
         self.paths_value_combo.show()
         self.map.refresh_overlays()
 
-    def _on_paths_airport_changed(self):
+    def _on_paths_airport_changed(self) -> None:
         code = self.paths_airport_combo.currentData() or ''
         self._selected_path_airport = str(code).upper()
         self._save_airport_path_state()
@@ -1696,7 +1717,7 @@ class OmniRadarWindow(QMainWindow):
         if hasattr(self, 'weather_card') and self._selected_path_airport:
             self.weather_card.select_airport(self._selected_path_airport)
 
-    def _on_paths_airport_enabled_toggled(self, checked: bool):
+    def _on_paths_airport_enabled_toggled(self, checked: bool) -> None:
         code = self._selected_path_airport
         if not code:
             return
@@ -1708,7 +1729,7 @@ class OmniRadarWindow(QMainWindow):
         self._push_airport_paths_to_map()
         self._update_paths_status()
 
-    def _on_paths_mode_changed(self):
+    def _on_paths_mode_changed(self) -> None:
         code = self._selected_path_airport
         if not code:
             return
@@ -1719,7 +1740,7 @@ class OmniRadarWindow(QMainWindow):
         self._push_airport_paths_to_map()
         self._update_paths_status()
 
-    def _on_paths_value_changed(self):
+    def _on_paths_value_changed(self) -> None:
         code = self._selected_path_airport
         if not code:
             return
@@ -1733,7 +1754,7 @@ class OmniRadarWindow(QMainWindow):
         self._push_airport_paths_to_map()
         self._update_paths_status()
 
-    def _on_paths_hours_changed(self):
+    def _on_paths_hours_changed(self) -> None:
         hours = self.paths_hours_combo.currentData()
         if hours in (24, 168, 720, 87600) and hours != self._paths_hours:
             self._paths_hours = int(hours)
@@ -1741,7 +1762,7 @@ class OmniRadarWindow(QMainWindow):
             self._save_airport_path_state()
             self._fetch_enabled_airport_paths(force=True)
 
-    def _on_paths_kinds_changed(self):
+    def _on_paths_kinds_changed(self) -> None:
         code = self._selected_path_airport
         if not code:
             return
@@ -1753,13 +1774,13 @@ class OmniRadarWindow(QMainWindow):
         self._push_airport_paths_to_map()
         self._update_paths_status()
 
-    def _center_selected_path_airport(self):
+    def _center_selected_path_airport(self) -> None:
         code = self._selected_path_airport
         apt = next((a for a in self._path_airports() if a['code'] == code), None)
         if apt is not None:
             self.map.canvas.set_center(apt['latitude'], apt['longitude'], zoom=11)
 
-    def _add_airport_from_paths(self):
+    def _add_airport_from_paths(self) -> None:
         if not self.feature_model:
             return
         dialog = AirportDialog(parent=self)
@@ -1772,14 +1793,14 @@ class OmniRadarWindow(QMainWindow):
             updated = [a for a in self.feature_model.value['airports'] if a['code'].upper() != code] + [added]
             self.feature_model.save({'airports': updated}, on_saved=lambda: self._fetch_airport_paths(code, force=True))
 
-    def _fetch_enabled_airport_paths(self, *, force: bool = False):
+    def _fetch_enabled_airport_paths(self, *, force: bool = False) -> None:
         if not self._display().get('airport_paths', False) or not self.feature_model:
             return
         for code, state in list(self._airport_path_states.items()):
             if state.get('enabled'):
                 self._fetch_airport_paths(code, force=force)
 
-    def _fetch_airport_paths(self, code: str, *, force: bool = False):
+    def _fetch_airport_paths(self, code: str, *, force: bool = False) -> None:
         code = str(code or '').strip().upper()
         if not code or not self.feature_model or self._closing:
             return
@@ -1796,7 +1817,7 @@ class OmniRadarWindow(QMainWindow):
             self.paths_status.setText(f'Loading observed flight paths for {code}…')
         url = f'/api/airport-paths?code={code}&hours={self._paths_hours}&mode={mode}'
 
-        def done(value, error=None):
+        def done(value: Any, error: Exception | None = None) -> None:
             self._airport_path_inflight.discard(code)
             if self._closing:
                 return
@@ -1812,7 +1833,7 @@ class OmniRadarWindow(QMainWindow):
 
         self.dispatcher.invoke(url, None, done)
 
-    def _push_airport_paths_to_map(self):
+    def _push_airport_paths_to_map(self) -> None:
         layers = {}
         if self._display().get('airport_paths', False):
             for code, state in self._airport_path_states.items():
@@ -1820,7 +1841,7 @@ class OmniRadarWindow(QMainWindow):
                     layers[code] = {'state': dict(state), 'data': self._airport_path_data[code]}
         self.map.set_airport_path_layers(layers)
 
-    def _update_paths_status(self):
+    def _update_paths_status(self) -> None:
         code = self._selected_path_airport
         if not code:
             return
@@ -1865,16 +1886,17 @@ class OmniRadarWindow(QMainWindow):
                 f'{code} · {scope} · {len(shown)} observed tracks ({arr} arr, {dep} dep, {ovf} over) · Local history only; not ATC procedures.'
             )
 
-    def edit_filters(self):
-        FilterDialog(self.feature_model,self).exec()
+    def edit_filters(self) -> None:
+        if self.feature_model is not None:
+            FilterDialog(self.feature_model, self).exec()
 
-    def _alert_for_selection(self):
+    def _alert_for_selection(self) -> None:
         if any(row['icao'] == self.selected for row in self.rows):
             self.alerts_page.add(self.selected)
         else:
             self.notice('Select a receiver aircraft. API-only traffic does not trigger alerts.', False)
 
-    def _toggle_follow_selected(self, enabled):
+    def _toggle_follow_selected(self, enabled: bool) -> None:
         if not self.feature_model:
             self.features['display'] = {**self._display(), 'follow_selected': bool(enabled)}
             self._follow_action.setChecked(bool(enabled))
@@ -1887,14 +1909,14 @@ class OmniRadarWindow(QMainWindow):
             self.statusBar().showMessage('Save pending display/settings changes before toggling follow mode.', 10000)
             return
         display = {**self._display(), 'follow_selected': bool(enabled)}
-        def saved():
+        def saved() -> None:
             self.feature_preferences.display_follow.setChecked(bool(enabled))
             if enabled and self.selected:
                 self.map.focus_aircraft(self.selected)
         self.feature_model.save({'display': display}, on_saved=saved)
         self._follow_action.setChecked(self._display()['follow_selected'])
 
-    def _toggle_waypoints(self, enabled):
+    def _toggle_waypoints(self, enabled: bool) -> None:
         if (not self.feature_model or not self.feature_model.loaded or self.feature_model.pending or
                 self.feature_preferences.has_unsaved_changes()):
             self.map.set_display(self._display())
@@ -1902,7 +1924,7 @@ class OmniRadarWindow(QMainWindow):
             self.statusBar().showMessage('Save pending display/settings changes before toggling waypoints.',10000)
             return
         display = {**self._display(), 'aviation_waypoints':bool(enabled)}
-        def saved():
+        def saved() -> None:
             self.feature_preferences.display_waypoints.setChecked(bool(enabled))
         self.feature_model.save({'display':display},on_saved=saved)
         # The controls follow the saved value when the operation completes.
@@ -1984,7 +2006,7 @@ class OmniRadarWindow(QMainWindow):
         dialog.open()
         dialog.query.setFocus()
 
-    def _open_pulse(self):
+    def _open_pulse(self) -> None:
         if self.pulse_dialog is None:
             self.pulse_dialog = PulseDialog(self)
             self.pulse_dialog.performanceRequested.connect(lambda: self._open_receiver_view(2))
@@ -1994,7 +2016,7 @@ class OmniRadarWindow(QMainWindow):
         self.pulse_dialog.raise_()
         self.pulse_dialog.activateWindow()
 
-    def _update_pulse(self, pulse):
+    def _update_pulse(self, pulse: Reception | None) -> None:
         self._current_pulse = pulse
         self.pulse_chart.set_counts(pulse['counts'] if pulse else [])
         self.pulse_button.setAccessibleDescription(pulse['summary'] if pulse else 'Status unavailable')
@@ -2006,7 +2028,7 @@ class OmniRadarWindow(QMainWindow):
         if self.pulse_dialog is not None and self.pulse_dialog.isVisible():
             self.pulse_dialog.update_pulse(pulse)
 
-    def _open_receiver_view(self, index):
+    def _open_receiver_view(self, index: int) -> None:
         if self.receiver_views is None:
             self.receiver_views = ReceiverViewsDialog(self.dispatcher.invoke, self)
             self.receiver_views.aircraftSelected.connect(self.select_aircraft)
@@ -2017,37 +2039,37 @@ class OmniRadarWindow(QMainWindow):
         view.activateWindow()
         view.update_receiver(self.last_status, self.config, self.selected)
 
-    def _load_aircraft_photo(self, icao, registration, sequence):
+    def _load_aircraft_photo(self, icao: str, registration: str, sequence: int) -> None:
         self._load_aircraft_photo_provider(icao, registration, 'planefinder', sequence)
 
-    def _load_aircraft_photo_provider(self, icao, registration, provider, sequence):
-        def received(result, error=None):
+    def _load_aircraft_photo_provider(self, icao: str, registration: str, provider: str, sequence: int) -> None:
+        def received(result: dict[str, Any] | None, error: Exception | None = None) -> None:
             if not self._closing:
                 self.details.setPhotoResult(icao, registration, sequence, result, str(error or ''), provider)
         self.dispatcher.invoke(f'/api/aircraft/{icao}/photo',
                                {'registration': registration, 'provider': provider}, received)
 
-    def open_waypoint_data(self):
+    def open_waypoint_data(self) -> None:
         dialog = WaypointDialog(self.waypoint_store,self)
         dialog.catalogChanged.connect(self.map.set_waypoint_catalog)
         dialog.exec()
 
-    def _settings_parent(self):
+    def _settings_parent(self) -> QWidget:
         if self.api_data_dialog is not None and self.api_data_dialog.isVisible():
             return self.api_data_dialog
         return self.settings_window if self.settings_window.isVisible() else self
 
-    def _make_fr24_dialog(self):
+    def _make_fr24_dialog(self) -> Fr24Dialog:
         return Fr24Dialog(self.fr24_overlay, self._settings_parent(), bounds_provider=self.map.visible_bounds)
 
-    def open_api_settings(self):
+    def open_api_settings(self) -> None:
         if not self._closing:
             dialog = self._make_fr24_dialog()
             dialog.finished.connect(dialog.deleteLater)
             dialog.finished.connect(lambda: self.poll() if not self._closing else None)
             dialog.open()
 
-    def open_api_data(self):
+    def open_api_data(self) -> None:
         if self._closing:
             return
         if self.api_data_dialog is not None:
@@ -2065,7 +2087,7 @@ class OmniRadarWindow(QMainWindow):
         self.api_data_dialog = dialog
         dialog.open()
 
-    def _show_api_data_inspection(self, detail):
+    def _show_api_data_inspection(self, detail: dict[str, Any]) -> None:
         if self._closing or not isinstance(detail, dict):
             return
         if self.settings_window.isVisible():
@@ -2089,10 +2111,10 @@ class OmniRadarWindow(QMainWindow):
         elif self.aircraft_details_window is not None:
             self.aircraft_details_window.show()
 
-    def _make_fr24_catalog_dialog(self):
+    def _make_fr24_catalog_dialog(self) -> Fr24CatalogDialog:
         return Fr24CatalogDialog(self.fr24_overlay, self, bounds_provider=self.map.visible_bounds)
 
-    def open_api_catalog(self):
+    def open_api_catalog(self) -> None:
         if not self._closing and not self._browsing_api:
             dialog = self._make_fr24_catalog_dialog()
             self._browsing_api = True
@@ -2102,10 +2124,10 @@ class OmniRadarWindow(QMainWindow):
                 dialog.deleteLater()
                 self._browsing_api = False
 
-    def open_receivers(self):
+    def open_receivers(self) -> None:
         self.open_airframes_settings(sources=True)
 
-    def open_airframes_settings(self, *, sources=False):
+    def open_airframes_settings(self, *, sources: bool = False) -> None:
         """Open Airframes lookup, feed sharing and radio-source controls."""
         if self._closing:
             return
@@ -2121,7 +2143,7 @@ class OmniRadarWindow(QMainWindow):
         dialog.aircraftSelected.connect(self.select_aircraft)
         self.airframes_dialog = dialog
 
-        def finished():
+        def finished() -> None:
             if self.airframes_dialog is dialog:
                 self.airframes_dialog = None
             dialog.deleteLater()
@@ -2131,11 +2153,11 @@ class OmniRadarWindow(QMainWindow):
         dialog.finished.connect(finished)
         dialog.open()
 
-    def _refresh_visible_logs(self):
+    def _refresh_visible_logs(self) -> None:
         if self.log_page.isVisible() and not self._closing:
             self.pages.refresh_logs()
 
-    def _refresh_active_view(self):
+    def _refresh_active_view(self) -> None:
         if self._closing:
             return
         current = self.workspace_pages.current_page()
@@ -2146,16 +2168,16 @@ class OmniRadarWindow(QMainWindow):
         else:
             self.poll()
 
-    def choose_preset(self,index):
+    def choose_preset(self,index: int) -> None:
         if not self.feature_model:
             return
         criteria=self.preset_combo.itemData(index)
         self.feature_model.save({'filter_enabled':criteria is not None,**({'filter':criteria} if criteria is not None else {})})
 
-    def visible_rows(self):
+    def visible_rows(self) -> list[dict[str, Any]]:
         return self._filter_rows(self.rows if self._merged_rows is None else self._merged_rows)
 
-    def _filter_rows(self, rows):
+    def _filter_rows(self, rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         if self.features.get('filter_enabled'):
             station=(self.config.get('latitude'),self.config.get('longitude'))
             rows = [r for r in rows if matches(r,self.features['filter'],station)]
@@ -2163,7 +2185,7 @@ class OmniRadarWindow(QMainWindow):
             rows = [r for r in rows if quick_match(r, self._search_text)]
         return sort_rows(rows, self._sort_key, self._sort_reverse, self._station())
 
-    def _restore_window(self):
+    def _restore_window(self) -> None:
         if self._closing:
             return
         if self.isMinimized():
@@ -2172,7 +2194,7 @@ class OmniRadarWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-    def _build_notifications(self):
+    def _build_notifications(self) -> None:
         icon = self.windowIcon()
         if icon.isNull():
             icon = create_app_icon()
@@ -2207,27 +2229,27 @@ class OmniRadarWindow(QMainWindow):
         self.map_dock.show()
         self.map_dock.raise_()
 
-    def _open_alerts(self):
+    def _open_alerts(self) -> None:
         self._show_alerts(self._ship_notification)
 
-    def _watch_ship(self, identity):
+    def _watch_ship(self, identity: str) -> None:
         self._show_alerts(True)
         self.ship_alerts.watch(identity)
 
-    def _show_alerts(self, ships):
+    def _show_alerts(self, ships: bool) -> None:
         if not self._closing:
             self._restore_window()
             if self.feature_model:
                 self.alert_tabs.setCurrentIndex(1 if ships else 0)
                 self.show_page('Alerts')
 
-    def _test_notification(self):
+    def _test_notification(self) -> None:
         self._notify({'id':'local-test','title':'OmniRadar · TEST notification',
             'body':'Local test only. Aircraft alerts can include received identity, position, altitude, speed, squawk and time.',
             'channels':['sound','desktop'],'quiet':False})
         self.notice('Local test requested. Sound uses the system chime; desktop visibility depends on OS notification settings.',False)
 
-    def _notify(self,event):
+    def _notify(self,event: dict[str, Any]) -> None:
         if event.get('quiet'):
             return
         if 'sound' in event['channels']:
@@ -2239,7 +2261,7 @@ class OmniRadarWindow(QMainWindow):
             else:
                 self.statusBar().showMessage(event['title']+' · '+event['body'].replace('\n',' · '),15000)
 
-    def _process_alerts(self,status):
+    def _process_alerts(self,status: dict[str, Any]) -> None:
         if not self.feature_model:
             return
         self.alerts_page.update_status(status)
@@ -2254,7 +2276,7 @@ class OmniRadarWindow(QMainWindow):
         if len(self._seen_alerts)>1000:
             self._seen_alerts={event['id'] for event in events}
 
-    def show_page(self, name):
+    def show_page(self, name: str) -> None:
         if name in PARTNERS or name in ('sharing', 'planefinder', 'flightaware', 'opensky', 'airframes', 'marine'):
             self.show_page('providers')
             self.pages.set_page('marine' if name in PARTNERS else name)
@@ -2269,7 +2291,7 @@ class OmniRadarWindow(QMainWindow):
         self.pages.set_page(name)
         self.settings_window.present()
 
-    def _activation(self):
+    def _activation(self) -> None:
         if self.instance and self.instance.activation_requested():
             if self.isMinimized():
                 self.showNormal()
@@ -2277,7 +2299,7 @@ class OmniRadarWindow(QMainWindow):
             self.raise_()
             self.activateWindow()
 
-    def notice(self, text, error=False):
+    def notice(self, text: str, error: bool = False) -> None:
         self._poll_notice = None
         self.statusBar().showMessage(str(text), 15000)
         self.message.setText(str(text))
@@ -2286,11 +2308,11 @@ class OmniRadarWindow(QMainWindow):
         if hasattr(self, 'map'):
             self.map.refresh_overlays()
 
-    def _status_notice(self, text):
+    def _status_notice(self, text: str) -> None:
         self.notice(text, True)
         self._poll_notice = str(text)
 
-    def _clear_status_notice(self):
+    def _clear_status_notice(self) -> None:
         if self._poll_notice is not None and self.message.text() == self._poll_notice:
             self.message.hide()
             self.message.clear()
@@ -2300,20 +2322,20 @@ class OmniRadarWindow(QMainWindow):
                 self.map.refresh_overlays()
         self._poll_notice = None
 
-    def _settings_changed(self, config):
+    def _settings_changed(self, config: dict[str, Any]) -> None:
         self.config = config
         self._sync_airports_context()
         self._sync_display_controls()
         self._update_positions()
 
-    def operation(self, name):
+    def operation(self, name: str) -> None:
         if self._action_pending or self._closing:
             return
         self._action_pending = True
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(False)
         self.health.setText('Receiver: starting…' if name == 'start' else 'Receiver: stopping…')
-        def done(value, error=None):
+        def done(value: Any, error: Exception | None = None) -> None:
             self._action_pending = False
             if self._closing:
                 return
@@ -2325,7 +2347,7 @@ class OmniRadarWindow(QMainWindow):
                 self.poll()
         self.dispatcher.invoke('/api/' + name, {}, done)
 
-    def _status_unavailable(self, reason):
+    def _status_unavailable(self, reason: str | Exception) -> None:
         self._status_missing = True
         self.last_status = {}
         self.rows = []
@@ -2344,7 +2366,7 @@ class OmniRadarWindow(QMainWindow):
         if self.details.snapshot.get('source') != 'fr24-api':
             self.details.set_error(str(reason))
 
-    def poll(self):
+    def poll(self) -> None:
         if self._closing:
             return
         self._refresh_marine()
@@ -2360,7 +2382,7 @@ class OmniRadarWindow(QMainWindow):
             return
         self._poll_pending = True
         self._poll_started = time.monotonic()
-        def done(status, error=None):
+        def done(status: dict[str, Any], error: Exception | None = None) -> None:
             self._poll_pending = False
             if self._closing:
                 return
@@ -2429,7 +2451,7 @@ class OmniRadarWindow(QMainWindow):
             self.feed_status.setToolTip(f"Flightradar24: {feeder.get('state', 'stopped')} · " + self.feed_status.text())
             self._layout_top_status()
             if status.get('error') or feeder.get('error'):
-                self._status_notice(status.get('error') or feeder.get('error'))
+                self._status_notice(str(status.get('error') or feeder.get('error')))
             self.pages.update_status(status)
             if self.receiver_views is not None and self.receiver_views.isVisible():
                 self.receiver_views.update_receiver(status, self.config, self.selected)
@@ -2437,7 +2459,7 @@ class OmniRadarWindow(QMainWindow):
             self._refresh_airspace()
         self.dispatcher.invoke('/api/status', None, done)
 
-    def _refresh_airspace(self):
+    def _refresh_airspace(self) -> None:
         snapshot = self.fr24_overlay.snapshot()
         playback = self.config.get('receiver') == 'iq-file'
         radarcape = (self.last_status or {}).get('radarcape') or {}
@@ -2454,11 +2476,11 @@ class OmniRadarWindow(QMainWindow):
         self._update_table()
         self._poll_detail()
 
-    def _selected_display_row(self):
+    def _selected_display_row(self) -> dict[str, Any]:
         return next((row for row in (self._merged_rows or self.rows)
                      if row['icao'] == self.selected), {})
 
-    def _update_positions(self):
+    def _update_positions(self) -> None:
         conflict_enabled = self._display()['conflict_enabled']
         status = self.last_status or {}
         supplied = status.get('conflict_assessment')
@@ -2500,7 +2522,7 @@ class OmniRadarWindow(QMainWindow):
     _BRUSH_YELLOW_BG = QBrush(QColor('#514500'))
     _BRUSH_YELLOW_FG = QBrush(QColor('#fff2a0'))
 
-    def _update_table(self):
+    def _update_table(self) -> None:
         rows = self.visible_rows()
         flarm = (self.last_status or {}).get('flarm') or {}
         now = time.time()
@@ -2647,12 +2669,12 @@ class OmniRadarWindow(QMainWindow):
             self.table.blockSignals(False)
             self.table.setUpdatesEnabled(was_enabled)
 
-    def _table_selected(self):
+    def _table_selected(self) -> None:
         items = self.table.selectedItems()
         if items:
             self.select_aircraft(items[0].data(Qt.ItemDataRole.UserRole))
 
-    def select_aircraft(self, icao):
+    def select_aircraft(self, icao: str) -> None:
         self.map.canvas.selected_ship = ''
         if self._closing:
             return
@@ -2685,7 +2707,7 @@ class OmniRadarWindow(QMainWindow):
         self._update_table()
         self._poll_detail()
 
-    def _poll_detail(self):
+    def _poll_detail(self) -> None:
         if not self.selected or self._closing or self._api_details_active:
             return
         if self._status_missing and self._selected_display_row().get('source') != 'fr24-api':
@@ -2716,7 +2738,7 @@ class OmniRadarWindow(QMainWindow):
         if self._detail_pending:
             return
         self._detail_pending = True
-        def done(detail, error=None):
+        def done(detail: dict[str, Any], error: Exception | None = None) -> None:
             self._detail_pending = False
             if self._closing or self._status_missing:
                 return
@@ -2747,7 +2769,7 @@ class OmniRadarWindow(QMainWindow):
                         self._request_aircraft_enrichment(selected)
         self.dispatcher.invoke('/api/aircraft/' + selected, None, done)
 
-    def _airframes_local_row(self, icao):
+    def _airframes_local_row(self, icao: str) -> dict[str, Any] | None:
         """Return a fresh locally received aircraft row eligible for enrichment."""
         if not isinstance(icao, str) or not re.fullmatch(r'[0-9A-Fa-f]{6}', icao):
             return None
@@ -2767,7 +2789,7 @@ class OmniRadarWindow(QMainWindow):
             return None
         return row
 
-    def _request_aircraft_enrichment(self, icao):
+    def _request_aircraft_enrichment(self, icao: str) -> None:
         """Look up Airframes data only after an explicit aircraft selection or button press."""
         if self._closing or self._airframes_local_row(icao) is None:
             return
@@ -2784,7 +2806,7 @@ class OmniRadarWindow(QMainWindow):
             "Looking up aircraft identity and flight information…", pending=True, icao=selected_icao
         )
 
-        def done(result, error=None):
+        def done(result: dict[str, Any] | None, error: Exception | None = None) -> None:
             if generation != self._enrichment_generation:
                 return
             self._enrichment_pending = False
@@ -2815,7 +2837,7 @@ class OmniRadarWindow(QMainWindow):
 
         self.dispatcher.invoke(f'/api/aircraft/{selected_icao}/enrichment', {}, done)
 
-    def clear_selection(self):
+    def clear_selection(self) -> None:
         self._api_details_active = False
         self.selected = ''
         self.dispatcher.cancel_queued_photo()
@@ -2834,7 +2856,7 @@ class OmniRadarWindow(QMainWindow):
         self._update_positions()
         self._update_table()
 
-    def export_aircraft(self):
+    def export_aircraft(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, 'Export current aircraft', 'aircraft.csv', 'CSV files (*.csv)')
         if not path:
             return
@@ -2881,11 +2903,11 @@ class OmniRadarWindow(QMainWindow):
         except OSError as error:
             self.notice(str(error), True)
 
-    def open_updates(self):
+    def open_updates(self) -> None:
         if self.updater and not self._closing:
             UpdateDialog(self.updater, self).exec()
 
-    def _update_status(self):
+    def _update_status(self) -> None:
         updater = self.updater
         self.update_button.setText('Update available' if updater.release else 'Updates')
         self.update_button.setToolTip(updater.status)
@@ -2894,14 +2916,14 @@ class OmniRadarWindow(QMainWindow):
         elif updater.release:
             self.statusBar().showMessage(updater.status, 15000)
 
-    def _update_safe(self):
+    def _update_safe(self) -> bool:
         return not (self._closing or self._action_pending or self.settings_window.isVisible() or self.pages._dirty or
                     self.pages._busy_buttons or self.pages._signup_running or
                     self.pages.key_edit.text() or self.pages.signup_answer.text() or
                     (self.feature_model and (self.feature_model.pending or
                      self.feature_preferences.has_unsaved_changes())))
 
-    def _apply_update(self, plan):
+    def _apply_update(self, plan: dict[str, str]) -> None:
         if not self._update_safe():
             self.updater.status = 'Save your pending settings and finish receiver operations before installing.'
             self.updater.changed.emit()
@@ -2909,7 +2931,7 @@ class OmniRadarWindow(QMainWindow):
         self.receiver.pending_update = plan
         self.close()
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent) -> None:
         if self._can_close:
             if self.aircraft_window is not None:
                 self.aircraft_window.hide()
@@ -2941,7 +2963,7 @@ class OmniRadarWindow(QMainWindow):
         if self.aircraft_window is not None:
             self.aircraft_window.setEnabled(False)
         self.health.setText('Closing · stopping receiver and sharing…')
-        def done(value, error=None):
+        def done(value: Any, error: Exception | None = None) -> None:
             if error:
                 self._closing = False
                 self.receiver.pending_update = None
@@ -2982,7 +3004,7 @@ class OmniRadarWindow(QMainWindow):
 FlightRadarWindow = OmniRadarWindow
 
 
-def apply_desktop_style(app):
+def apply_desktop_style(app: QApplication) -> None:
     app.setApplicationName('OmniRadar')
     app.setWindowIcon(create_app_icon())
     app.setApplicationVersion(__version__)
@@ -3043,8 +3065,11 @@ def apply_desktop_style(app):
         QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: #14202d; border: 1px solid #485d70; }
         QToolTip { background: #e8edf4; color: #14202e; border-radius: 4px; padding: 4px; }
     ''')
-def run_desktop(receiver, instance=None, on_ready=None, *, start_receiver=False):
+def run_desktop(receiver: Receiver, instance: ProfileInstance | None = None,
+                on_ready: Callable[[], None] | None = None, *, start_receiver: bool = False) -> int:
     app = QApplication.instance() or QApplication([])
+    if not isinstance(app, QApplication):
+        raise RuntimeError('The desktop requires a Qt GUI application.')
     apply_desktop_style(app)
     window = OmniRadarWindow(receiver, instance)
     window.show()

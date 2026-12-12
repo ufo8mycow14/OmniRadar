@@ -22,6 +22,18 @@ def release_fixture(version='0.8.0', payload=b'fictional installer'):
 
 
 class UpdateTests(unittest.TestCase):
+    def test_malformed_metadata_and_oversized_check_time(self):
+        with self.assertRaisesRegex(ValueError, 'installer list'):
+            parse_release({**release_fixture(), 'assets': None}, '0.7.0')
+        with tempfile.TemporaryDirectory() as directory:
+            data = {'last_check': 10 ** 400, 'check_automatically': False}
+            (Path(directory) / 'updates.json').write_text(json.dumps(data), encoding='utf-8')
+            preferences = UpdatePreferences(directory)
+            self.assertFalse(preferences.due())
+            self.assertEqual(preferences.value['last_check'], 0)
+            preferences.value.update(check_automatically=True, last_check=10 ** 400)
+            self.assertTrue(preferences.due())
+
     def test_installation_requires_frozen_windows_omniradar(self):
         with patch('frw.updates.sys') as runtime:
             runtime.platform = 'win32'

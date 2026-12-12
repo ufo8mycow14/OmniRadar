@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+from http.client import HTTPMessage, HTTPResponse
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+from typing import IO, Any, Callable, cast
 import urllib.parse
 import urllib.request
 
@@ -26,31 +27,32 @@ DEFAULTS = {'check_automatically': True, 'install_automatically': False,
             'last_check': 0, 'auto_attempted_version': ''}
 
 
-def version_tuple(value):
+def version_tuple(value: object) -> tuple[int, ...]:
     if not isinstance(value, str) or not re.fullmatch(r'v?(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})', value):
         raise ValueError('The release version is not a stable three-part version.')
     return tuple(map(int, value.removeprefix('v').split('.')))
 
 
-def _trusted_url(url):
+def _trusted_url(url: str) -> bool:
     p = urllib.parse.urlsplit(url)
     return (p.scheme == 'https' and p.hostname in ('api.github.com', 'github.com', 'release-assets.githubusercontent.com')
             and p.port in (None, 443) and not p.username and not p.password)
 
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str,
+                         headers: HTTPMessage, newurl: str) -> urllib.request.Request | None:
         if not _trusted_url(newurl):
             raise ValueError('Update download redirected outside GitHub HTTPS.')
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open(url):
+def _open(url: str) -> HTTPResponse:
     if not _trusted_url(url):
         raise ValueError('Untrusted update address.')
     request = urllib.request.Request(url, headers={'User-Agent': f'OmniRadar-update-check/{__version__}',
                                                    'Accept': 'application/vnd.github+json'})
-    return urllib.request.build_opener(_Redirects()).open(request, timeout=20)
+    return cast(HTTPResponse, urllib.request.build_opener(_Redirects()).open(request, timeout=20))
 
 
 @dataclass(frozen=True)
@@ -62,7 +64,7 @@ class Release:
     page: str
 
 
-def parse_release(data, current_version):
+def parse_release(data: object, current_version: str) -> Release | None:
     if not isinstance(data, dict) or data.get('draft') is not False or data.get('prerelease') is not False:
         raise ValueError('GitHub did not return a published stable release.')
     tag = data.get('tag_name')
@@ -75,7 +77,10 @@ def parse_release(data, current_version):
     if tag != 'v' + version:
         raise ValueError('Unexpected release tag.')
     name = f'OmniRadar-{version}-Windows-x64-Setup.exe'
-    matches = [a for a in data.get('assets', []) if isinstance(a, dict) and a.get('name') == name]
+    assets = data.get('assets', [])
+    if not isinstance(assets, list):
+        raise ValueError('The published installer list is invalid.')
+    matches = [asset for asset in assets if isinstance(asset, dict) and asset.get('name') == name]
     if len(matches) != 1:
         raise ValueError('The release has no unique Windows installer yet. Check again after publication finishes.')
     asset = matches[0]
@@ -91,7 +96,7 @@ def parse_release(data, current_version):
     return Release(version, expected_url, size, digest[7:].lower(), page)
 
 
-def check_release(current_version):
+def check_release(current_version: str) -> Release | None:
     with _open(RELEASES_URL) as response:
         raw = response.read(MAX_METADATA_BYTES + 1)
     if len(raw) > MAX_METADATA_BYTES:
@@ -99,18 +104,19 @@ def check_release(current_version):
     return parse_release(json.loads(raw), current_version)
 
 
-def file_sha256(path):
+def file_sha256(path: Path | str) -> str:
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def verify_installer(path, release):
+def verify_installer(path: Path | str, release: Release) -> None:
     path = Path(path)
     if path.stat().st_size != release.size or file_sha256(path) != release.sha256:
         raise ValueError('The downloaded installer failed its size or SHA-256 check.')
 
 
-def download_release(release, directory, progress=None):
+def download_release(release: Release, directory: Path | str,
+                     progress: Callable[[int, int], None] | None = None) -> Path:
     # Revalidate even when a caller supplies a Release rather than API JSON.
     checked = parse_release({'tag_name':'v'+release.version,'draft':False,'prerelease':False,
         'html_url':release.page,'assets':[{'name':Path(urllib.parse.urlsplit(release.url).path).name,
@@ -146,41 +152,41 @@ def download_release(release, directory, progress=None):
         temporary.unlink(missing_ok=True)
 
 
-def _atomic_json(path, value):
+def _atomic_json(path: Path, value: dict[str, Any]) -> None:
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, indent=2)+'\n', encoding='utf-8')
     temporary.replace(path)
 
 
 class UpdatePreferences:
-    def __init__(self, directory):
+    def __init__(self, directory: Path | str) -> None:
         self.path = Path(directory) / 'updates.json'
-        self.value = dict(DEFAULTS)
+        self.value: dict[str, Any] = dict(DEFAULTS)
         try:
             raw = json.loads(self.path.read_text(encoding='utf-8'))
             for key in ('check_automatically', 'install_automatically'):
                 if type(raw.get(key)) is bool:
                     self.value[key] = raw[key]
             stamp = raw.get('last_check')
-            if type(stamp) in (float, int) and math.isfinite(stamp) and stamp >= 0:
+            if type(stamp) in (float, int) and 0 <= stamp <= 253402300799:
                 self.value['last_check'] = stamp
             if isinstance(raw.get('auto_attempted_version'), str) and len(raw['auto_attempted_version']) <= 24:
                 self.value['auto_attempted_version'] = raw['auto_attempted_version']
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             pass
         if not self.value['check_automatically']:
             self.value['install_automatically'] = False
 
-    def save(self):
+    def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         _atomic_json(self.path, self.value)
 
-    def due(self, now=None):
+    def due(self, now: float | None = None) -> bool:
         now = time.time() if now is None else now
         stamp = self.value['last_check']
-        if not isinstance(stamp, (float, int)) or not math.isfinite(stamp):
+        if type(stamp) not in (float, int) or not 0 <= stamp <= 253402300799:
             stamp = 0
-        return self.value['check_automatically'] and (stamp <= 0 or stamp > now or now-stamp >= CHECK_INTERVAL)
+        return self.value['check_automatically'] is True and (stamp <= 0 or stamp > now or now-stamp >= CHECK_INTERVAL)
 
 
 def installation_supported() -> bool:
@@ -188,7 +194,8 @@ def installation_supported() -> bool:
             and Path(sys.executable).name.lower() == 'omniradar.exe')
 
 
-def prepare_update(release, installer, profile, resume_receiver):
+def prepare_update(release: Release, installer: Path | str, profile: Path | str,
+                   resume_receiver: bool) -> dict[str, str]:
     if not installation_supported():
         raise ValueError('In-app installation requires the packaged Windows application.')
     verify_installer(installer, release)
@@ -203,7 +210,7 @@ def prepare_update(release, installer, profile, resume_receiver):
     return {'helper':str(helper),'request':str(request)}
 
 
-def launch_update(plan):
+def launch_update(plan: dict[str, str]) -> None:
     """Called only after successful receiver shutdown and profile lock release."""
     powershell = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
     subprocess.Popen([str(powershell),'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',

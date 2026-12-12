@@ -101,6 +101,12 @@ class NativePagesTests(unittest.TestCase):
         self.pages = NativePages(self.controller.invoke)
         self.pages.pause_polling()
 
+    def test_contributor_summary_only_shows_valid_ports(self):
+        for port in (None, True, -1, 0, 65536, 1.5, float('inf'), '3.5'):
+            with self.subTest(port=port):
+                self.assertEqual(self.pages._contributor_endpoint({'port': port}), '')
+        self.assertEqual(self.pages._contributor_endpoint({'port': '30005', 'bind': '127.0.0.1'}), '127.0.0.1:30005')
+
     def drain(self):
         for _ in range(8):
             self.app.processEvents()

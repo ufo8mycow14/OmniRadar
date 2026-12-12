@@ -69,6 +69,14 @@ class _Connection:
 
 
 class RadarcapeTests(unittest.TestCase):
+    def test_truncated_or_overlong_reply_cannot_be_accepted_as_complete_json(self):
+        for declared in ('3', '1', '+2', '2_0'):
+            connection = _Connection('radarcape.local', 80, 2.0,
+                                     response=_Response(b'[]', headers={'Content-Length': declared}))
+            with self.subTest(declared=declared), self.assertRaisesRegex(RadarcapeError, 'length'):
+                fetch_aircraft('radarcape.local', connection_factory=lambda *args, **kwargs: connection)
+            self.assertTrue(connection.closed)
+
     def test_parses_documented_fields_and_preserves_units(self):
         report, = parse_aircraftlist([_record()], now=1_800_000_003)
         self.assertEqual(report["icao"], "ABCDEF")

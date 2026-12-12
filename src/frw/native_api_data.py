@@ -3,15 +3,16 @@ from __future__ import annotations
 
 import datetime
 import math
-from typing import Any
-from PySide6.QtCore import Qt, Signal, QTimer
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtCore import QUrl
 from shiboken6 import isValid
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog,
-                              QDoubleSpinBox, QFormLayout, QGridLayout, QHBoxLayout,
-                              QLabel, QLineEdit, QPushButton, QSpinBox, QTableWidget,
-                              QTableWidgetItem, QVBoxLayout, QWidget, QScrollArea)
+from typing import Any, Callable, Iterable
+
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QHideEvent, QShowEvent
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QGridLayout, QHBoxLayout, QLabel,
+    QLineEdit, QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
 from .native_settings import fit_dialog
 
 
@@ -29,7 +30,7 @@ HEADERS = ('ICAO', 'Callsign', 'Latitude', 'Longitude', 'Altitude (ft)',
            'Updated')
 
 
-def _link_button(title, url):
+def _link_button(title: str, url: str) -> QPushButton:
     button = QPushButton(title)
     button.clicked.connect(lambda _checked=False: QDesktopServices.openUrl(QUrl(url)))
     return button
@@ -42,12 +43,13 @@ class ApiDataDialog(QDialog):
     openFr24Requested = Signal()
     inspectResultRequested = Signal(object)
 
-    def __init__(self, invoke, parent=None, *, bounds_provider=None):
+    def __init__(self, invoke: Callable[..., None], parent: QWidget | None = None, *,
+                 bounds_provider: Callable[[], Iterable[float]] | None = None) -> None:
         super().__init__(parent)
         self._invoke = invoke
         self.bounds_provider = bounds_provider
-        self._settings = {}
-        self._results = {}
+        self._settings: dict[str, Any] = {}
+        self._results: dict[str, Any] = {}
         self._inspect_sequence = 0
         self.setWindowTitle('API Data')
         self.setMinimumSize(620, 440)
@@ -290,32 +292,32 @@ class ApiDataDialog(QDialog):
             button.setAutoDefault(False)
         fit_dialog(self, 1080, 820)
 
-    def invoke(self, path, data, callback):
-        def received(value, error=None):
+    def invoke(self, path: str, data: dict[str, Any] | None, callback: Callable[..., None]) -> None:
+        def received(value: dict[str, Any] | None, error: Exception | None = None) -> None:
             if isValid(self):
                 callback(value, error)
 
         self._invoke(path, data, received)
 
-    def hideEvent(self, event):
+    def hideEvent(self, event: QHideEvent) -> None:
         self._selection_changed()
         self._status_timer.stop()
         super().hideEvent(event)
 
-    def showEvent(self, event):
+    def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._status_timer.start()
 
-    def _set_bounds_enabled(self, enabled):
+    def _set_bounds_enabled(self, enabled: bool) -> None:
         for control in self.bounds.values():
             control.setEnabled(bool(enabled))
         self.current_bounds.setEnabled(bool(enabled) and callable(self.bounds_provider))
 
-    def _refresh_live_status(self):
+    def _refresh_live_status(self) -> None:
         self.invoke('/api/api-data', None, self._refresh_provider_status)
         self.invoke('/api/api-data/results', None, self._loaded_results)
 
-    def _refresh_provider_status(self, value, error):
+    def _refresh_provider_status(self, value: dict[str, Any] | None, error: Exception | None) -> None:
         if error or not isinstance(value, dict):
             return
         providers = value.get('providers') or {}
@@ -324,7 +326,7 @@ class ApiDataDialog(QDialog):
             self.provider_status[provider].setText(
                 self._provider_summary(provider, providers.get(provider) or {}))
 
-    def _use_map_bounds(self):
+    def _use_map_bounds(self) -> None:
         if not callable(self.bounds_provider):
             return
         try:
@@ -342,7 +344,7 @@ class ApiDataDialog(QDialog):
                               (north, south, west, east)):
             self.bounds[key].setValue(float(value))
 
-    def _loaded_settings(self, value, error):
+    def _loaded_settings(self, value: dict[str, Any] | None, error: Exception | None) -> None:
         if error:
             self.results_status.setText(f'Could not load API settings: {error}')
             return
@@ -376,7 +378,7 @@ class ApiDataDialog(QDialog):
             self.spacing[provider].setValue(int(settings.get('min_interval_seconds', 0)))
             self.provider_status[provider].setText(self._provider_summary(provider, settings))
 
-    def _provider_summary(self, provider, settings):
+    def _provider_summary(self, provider: str, settings: dict[str, Any]) -> str:
         state = 'Credentials saved' if settings.get('has_credentials') else 'Credentials not saved'
         if provider == 'opensky' and not settings.get('has_credentials'):
             state += ' · anonymous access may be available'
@@ -394,7 +396,7 @@ class ApiDataDialog(QDialog):
                 pass
         return (f'{state} · {used_today} calls today · {used_month} this month · {message}')
 
-    def _loaded_results(self, value, error):
+    def _loaded_results(self, value: dict[str, Any] | None, error: Exception | None) -> None:
         if error:
             self.results_status.setText(f'Could not load latest API results: {error}')
             return
@@ -405,17 +407,18 @@ class ApiDataDialog(QDialog):
                 or previous.get('by_provider', {}).get(kind) != self._results.get('by_provider', {}).get(kind)):
             self._show_results(kind)
 
-    def _selected_reference(self):
+    def _selected_reference(self) -> dict[str, Any] | None:
         item = self.table.item(self.table.currentRow(), 0)
         if item is not None and item.isSelected():
-            return item.data(Qt.ItemDataRole.UserRole)
+            reference = item.data(Qt.ItemDataRole.UserRole)
+            return reference if isinstance(reference, dict) else None
         return None
 
-    def _selection_changed(self):
+    def _selection_changed(self) -> None:
         self._inspect_sequence += 1
         self.inspect.setEnabled(bool(self._selected_reference()))
 
-    def _inspect_selected(self):
+    def _inspect_selected(self) -> None:
         reference = self._selected_reference()
         if not reference or not self.inspect.isEnabled():
             return
@@ -423,7 +426,7 @@ class ApiDataDialog(QDialog):
         self._inspect_sequence += 1
         sequence = self._inspect_sequence
 
-        def loaded(detail, error):
+        def loaded(detail: dict[str, Any] | None, error: Exception | None) -> None:
             if sequence != self._inspect_sequence or not self.isVisible():
                 return
             self.inspect.setEnabled(bool(self._selected_reference()))
@@ -435,13 +438,13 @@ class ApiDataDialog(QDialog):
 
         self.invoke('/api/api-data/inspect', reference, loaded)
 
-    def _kind_changed(self):
+    def _kind_changed(self) -> None:
         flights = self.kind.currentData() == 'flights'
         self.ident.setEnabled(flights)
         self.ident.setPlaceholderText('Required for a flight lookup' if flights else 'Not used for regional positions')
         self._show_results(self.kind.currentData())
 
-    def _show_results(self, kind):
+    def _show_results(self, kind: str) -> None:
         result = self._results.get(kind) or {}
         retained = (self._results.get('by_provider') or {}).get(kind, {})
         providers = [key for key in PROVIDERS if key in retained]
@@ -497,7 +500,7 @@ class ApiDataDialog(QDialog):
         message = result.get('message') or 'No provider request has been made for this data type.'
         self.results_status.setText(f'{provider} · {len(rows)} results{stamp} · {message}')
 
-    def _request_data(self):
+    def _request_data(self) -> None:
         kind = self.kind.currentData()
         ident = self.ident.text().strip() if kind == 'flights' else ''
         if kind == 'flights' and not ident:
@@ -511,7 +514,7 @@ class ApiDataDialog(QDialog):
             request['provider'] = self.request_source.currentData()
         self.invoke('/api/api-data/refresh', request, self._requested)
 
-    def _requested(self, value, error):
+    def _requested(self, value: dict[str, Any] | None, error: Exception | None) -> None:
         self.refresh.setEnabled(True)
         if error:
             self.results_status.setText(f'API data request failed: {error}')
@@ -522,7 +525,7 @@ class ApiDataDialog(QDialog):
         self.invoke('/api/api-data/results', None, self._loaded_results)
         self.invoke('/api/api-data', None, self._refresh_provider_status)
 
-    def _save(self):
+    def _save(self) -> None:
         bounds = ','.join(format(self.bounds[key].value(), '.7g')
                           for key in ('north', 'south', 'west', 'east'))
         providers: dict[str, dict[str, Any]] = {}
@@ -565,7 +568,7 @@ class ApiDataDialog(QDialog):
         self.save.setEnabled(False)
         self.invoke('/api/api-data', patch, self._saved)
 
-    def _saved(self, value, error):
+    def _saved(self, value: dict[str, Any] | None, error: Exception | None) -> None:
         self.save.setEnabled(True)
         if error:
             self.results_status.setText(f'Could not save API Data settings: {error}')

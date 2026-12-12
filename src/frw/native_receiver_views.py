@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Any, TypeGuard
+from typing import Any, Sequence, TypeGuard
 
 from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QPen, QPolygonF
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 
@@ -18,7 +18,7 @@ MAX_HISTORY_POINTS = 4096
 VERTICAL_EXAGGERATION = 20
 
 
-def _valid_position(latitude, longitude):
+def _valid_position(latitude: object, longitude: object) -> bool:
     return (_number(latitude) and _number(longitude)
             and -90 <= latitude <= 90 and -180 <= longitude <= 180)
 
@@ -28,7 +28,7 @@ def _number(value: object) -> TypeGuard[float | int]:
             and math.isfinite(value))
 
 
-def _aircraft_altitude(row):
+def _aircraft_altitude(row: dict[str, Any]) -> float | None:
     for key in ('altitude_baro', 'altitude_gnss', 'altitude_unspecified', 'altitude'):
         value = row.get(key)
         if _number(value) and -2000 <= value <= 100000:
@@ -36,7 +36,7 @@ def _aircraft_altitude(row):
     return None
 
 
-def _height_above_station(altitude_ft, station_altitude_ft):
+def _height_above_station(altitude_ft: float | None, station_altitude_ft: float | None) -> float | None:
     if altitude_ft is None:
         return None
     if _number(station_altitude_ft):
@@ -44,7 +44,7 @@ def _height_above_station(altitude_ft, station_altitude_ft):
     return altitude_ft
 
 
-def _distance_bearing(origin, destination):
+def _distance_bearing(origin: tuple[float, float], destination: tuple[float, float]) -> tuple[float, float]:
     lat1, lon1 = map(math.radians, origin)
     lat2, lon2 = map(math.radians, destination)
     dlat, dlon = lat2 - lat1, lon2 - lon1
@@ -56,7 +56,8 @@ def _distance_bearing(origin, destination):
     return distance, math.degrees(bearing) % 360
 
 
-def _fresh_positions(rows, config, now=None):
+def _fresh_positions(rows: Sequence[dict[str, Any]], config: dict[str, Any],
+                     now: float | None = None) -> tuple[list[dict[str, Any]], str]:
     now = time.time() if now is None else float(now)
     station = config or {}
     if not _valid_position(station.get('latitude'), station.get('longitude')):
@@ -64,7 +65,7 @@ def _fresh_positions(rows, config, now=None):
     positions = []
     for row in rows or []:
         lat, lon = row.get('latitude'), row.get('longitude')
-        if not _valid_position(lat, lon):
+        if lat is None or lon is None or not _valid_position(lat, lon):
             continue
         stamp = row.get('position_time')
         if not _number(stamp) or not 0 <= now - stamp <= POSITION_MAX_AGE:
@@ -96,7 +97,8 @@ def _fresh_positions(rows, config, now=None):
     return positions, ''
 
 
-def _scene_point(east_nm, north_nm, altitude_ft, yaw_deg, pitch_deg):
+def _scene_point(east_nm: float, north_nm: float, altitude_ft: float | None, yaw_deg: float,
+                 pitch_deg: float) -> tuple[float, float]:
     yaw = math.radians(yaw_deg)
     pitch = math.radians(pitch_deg)
     screen_right = east_nm * math.cos(yaw) - north_nm * math.sin(yaw)
@@ -107,7 +109,8 @@ def _scene_point(east_nm, north_nm, altitude_ft, yaw_deg, pitch_deg):
     return screen_right, screen_up
 
 
-def _coverage_samples(rows, config, now=None):
+def _coverage_samples(rows: Sequence[dict[str, Any]], config: dict[str, Any],
+                      now: float | None = None) -> list[dict[str, Any]]:
     """Collect actual position fixes and their sample times from live rows."""
     now = time.time() if now is None else float(now)
     positions, message = _fresh_positions(rows, config, now)
@@ -151,25 +154,26 @@ def _coverage_samples(rows, config, now=None):
 class _PerspectiveCanvas(QWidget):
     aircraftSelected = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMinimumSize(480, 340)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName(
             'Perspective view of live received aircraft. Arrow keys rotate the view, '
             'plus and minus zoom, Home resets the view. Select an aircraft with the mouse.')
-        self.station = None
-        self.station_altitude_ft = None
-        self.positions = []
+        self.station: tuple[float, float] | None = None
+        self.station_altitude_ft: float | None = None
+        self.positions: list[dict[str, Any]] = []
         self.selected = ''
         self.range_nm = 120.0
         self.yaw_deg = 24.0
         self.pitch_deg = 48.0
         self.zoom = 1.0
-        self._markers = []
+        self._markers: list[tuple[str, QPointF]] = []
         self.empty_message = 'Waiting for a fresh aircraft position.'
 
-    def set_data(self, rows, config, selected='', now=None):
+    def set_data(self, rows: Sequence[dict[str, Any]], config: dict[str, Any], selected: str = '',
+                 now: float | None = None) -> None:
         self.positions, message = _fresh_positions(rows, config, now)
         if message:
             self.station = None
@@ -185,7 +189,7 @@ class _PerspectiveCanvas(QWidget):
         self.selected = str(selected or '').upper()
         self.update()
 
-    def _screen(self, east, north, altitude):
+    def _screen(self, east: float, north: float, altitude: float | None) -> QPointF:
         right, up = _scene_point(east, north, altitude, self.yaw_deg, self.pitch_deg)
         extent = max(self.range_nm, 1) * 1.35
         scale = min((self.width() - 100) / (2 * extent),
@@ -193,14 +197,14 @@ class _PerspectiveCanvas(QWidget):
         center = QPointF(self.width() / 2, self.height() / 2 + 34)
         return center + QPointF(right * scale, -up * scale)
 
-    def _screen_for(self, item):
+    def _screen_for(self, item: dict[str, Any]) -> QPointF:
         angle = math.radians(item['bearing_deg'])
         east = item['distance_nm'] * math.sin(angle)
         north = item['distance_nm'] * math.cos(angle)
         return self._screen(east, north,
                             _height_above_station(item['altitude_ft'], self.station_altitude_ft))
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor('#102b3b'))
@@ -282,7 +286,7 @@ class _PerspectiveCanvas(QWidget):
             painter.drawText(14, self.height() - 16, self.empty_message)
         painter.end()
 
-    def mouseReleaseEvent(self, event):
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             point = event.position()
             nearest = min(self._markers, key=lambda marker: (marker[1] - point).manhattanLength(),
@@ -292,7 +296,7 @@ class _PerspectiveCanvas(QWidget):
                 return
         super().mouseReleaseEvent(event)
 
-    def keyPressEvent(self, event):
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
         if key == Qt.Key.Key_Left:
             self.yaw_deg = (self.yaw_deg - 5) % 360
@@ -320,7 +324,7 @@ class NativeAircraftPerspective(QWidget):
 
     aircraftSelected = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle('Aircraft perspective')
         self.setAccessibleName('Aircraft perspective view')
@@ -335,10 +339,10 @@ class NativeAircraftPerspective(QWidget):
         self.canvas.aircraftSelected.connect(self.aircraftSelected.emit)
         layout.addWidget(self.canvas, 1)
 
-    def set_aircraft(self, rows, config, selected=''):
+    def set_aircraft(self, rows: Sequence[dict[str, Any]], config: dict[str, Any], selected: str = '') -> None:
         self.canvas.set_data(rows, config, selected)
 
-    def set_range(self, range_nm):
+    def set_range(self, range_nm: float) -> None:
         if _number(range_nm) and range_nm > 0:
             self.canvas.range_nm = float(range_nm)
             self.canvas.update()
@@ -347,28 +351,29 @@ class NativeAircraftPerspective(QWidget):
 class _CoverageCanvas(QWidget):
     aircraftSelected = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMinimumSize(420, 340)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName(
             'Three dimensional polar receiver coverage from observed aircraft positions. '
             'North is up; rings show nautical miles. Arrow keys rotate, plus and minus zoom.')
-        self.station = None
-        self.station_altitude_ft = None
-        self.samples = {}
+        self.station: tuple[float, float] | None = None
+        self.station_altitude_ft: float | None = None
+        self.samples: dict[tuple[str, float, float, float], dict[str, Any]] = {}
         self.selected = ''
         self.range_nm = 120.0
         self.yaw_deg = 0.0
         self.pitch_deg = 42.0
         self.zoom = 1.0
         self.empty_message = 'Waiting for observed aircraft positions.'
-        self._markers = []
-        self.history_points = None
+        self._markers: list[tuple[str, QPointF]] = []
+        self.history_points: list[dict[str, Any]] | None = None
         self.history_by_sector: list[list[dict[str, Any]]] = [[] for _ in range(HISTORY_BEARING_SECTORS)]
         self.history_hours = 24
 
-    def set_data(self, rows, config, selected='', now=None):
+    def set_data(self, rows: Sequence[dict[str, Any]], config: dict[str, Any], selected: str = '',
+                 now: float | None = None) -> None:
         now = time.time() if now is None else float(now)
         self.history_points = None
         self.history_by_sector = [[] for _ in range(HISTORY_BEARING_SECTORS)]
@@ -393,7 +398,7 @@ class _CoverageCanvas(QWidget):
         self.selected = str(selected or '').upper()
         self.update()
 
-    def set_coverage(self, snapshot):
+    def set_coverage(self, snapshot: dict[str, Any] | None) -> None:
         snapshot = snapshot if isinstance(snapshot, dict) else {}
         station = snapshot.get('station')
         points = snapshot.get('points')
@@ -436,7 +441,7 @@ class _CoverageCanvas(QWidget):
         self.samples.clear()
         self.update()
 
-    def _screen(self, east, north, altitude):
+    def _screen(self, east: float, north: float, altitude: float | None) -> QPointF:
         right, up = _scene_point(east, north, altitude, self.yaw_deg, self.pitch_deg)
         extent = max(self.range_nm, 1)
         scale = min((self.width() - 100) / (2 * extent * 1.2),
@@ -444,12 +449,12 @@ class _CoverageCanvas(QWidget):
         center = QPointF(self.width() / 2, self.height() / 2 + 25)
         return center + QPointF(right * scale, -up * scale)
 
-    def _polar_point(self, radius, bearing_deg, altitude_ft=None):
+    def _polar_point(self, radius: float, bearing_deg: float, altitude_ft: float | None = None) -> QPointF:
         angle = math.radians(bearing_deg)
         height = _height_above_station(altitude_ft, self.station_altitude_ft)
         return self._screen(radius * math.sin(angle), radius * math.cos(angle), height)
 
-    def _envelope(self):
+    def _envelope(self) -> list[dict[str, Any] | None]:
         if self.history_points is not None:
             sector_count = HISTORY_BEARING_SECTORS
             bins: list[dict[str, Any] | None] = [None] * sector_count
@@ -487,7 +492,7 @@ class _CoverageCanvas(QWidget):
                 current['altitude_ft'] = altitude
         return bins
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor('#102b3b'))
@@ -580,7 +585,7 @@ class _CoverageCanvas(QWidget):
                          f'{sample_count} observed fixes · not a signal-strength or guaranteed coverage map')
         painter.end()
 
-    def mouseReleaseEvent(self, event):
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             point = event.position()
             nearest = min(self._markers, key=lambda marker: (marker[1] - point).manhattanLength(),
@@ -590,7 +595,7 @@ class _CoverageCanvas(QWidget):
                 return
         super().mouseReleaseEvent(event)
 
-    def keyPressEvent(self, event):
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
         if key == Qt.Key.Key_Left:
             self.yaw_deg = (self.yaw_deg - 5) % 360
@@ -618,7 +623,7 @@ class NativeCoveragePlot(QWidget):
 
     aircraftSelected = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle('3D receiver coverage')
         self.setAccessibleName('Observed receiver range and bearing coverage')
@@ -633,13 +638,13 @@ class NativeCoveragePlot(QWidget):
         self.canvas.aircraftSelected.connect(self.aircraftSelected.emit)
         layout.addWidget(self.canvas, 1)
 
-    def set_aircraft(self, rows, config, selected=''):
+    def set_aircraft(self, rows: Sequence[dict[str, Any]], config: dict[str, Any], selected: str = '') -> None:
         self.canvas.set_data(rows, config, selected)
 
-    def set_coverage(self, snapshot):
+    def set_coverage(self, snapshot: dict[str, Any] | None) -> None:
         self.canvas.set_coverage(snapshot)
 
-    def set_range(self, range_nm):
+    def set_range(self, range_nm: float) -> None:
         if _number(range_nm) and range_nm > 0:
             self.canvas.range_nm = float(range_nm)
             self.canvas.update()

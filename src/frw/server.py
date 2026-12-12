@@ -4,6 +4,7 @@ import hmac, json, math, mimetypes, secrets, threading
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 from . import __version__
 from .control import Controller, ControlResult
@@ -20,6 +21,25 @@ def _encode_body(data: object) -> bytes:
     if isinstance(data, bytes):
         return data
     raise TypeError('Unexpected response type')
+
+
+def _group_observations(row: dict[str, Any]) -> dict[str, Any]:
+    times, ages, sources = row.get('field_times'), row.get('field_ages'), row.get('field_sources')
+    if (not isinstance(times, dict) or not times or not isinstance(ages, dict)
+            or not isinstance(sources, dict) or 'field_groups' in row):
+        return row
+    if times.keys() != ages.keys() or times.keys() != sources.keys():
+        return row
+    groups: dict[tuple[float, float, str], list[str]] = {}
+    for name, stamp in times.items():
+        age, source = ages[name], sources[name]
+        if type(stamp) not in (int, float) or type(age) not in (int, float) or not isinstance(source, str):
+            return row
+        groups.setdefault((stamp, age, source), []).append(name)
+    compact = row.copy()
+    del compact['field_times'], compact['field_ages'], compact['field_sources']
+    compact['field_groups'] = [(*observation, names) for observation, names in groups.items()]
+    return compact
 
 
 def _finite_number(text: str) -> float:
@@ -50,14 +70,14 @@ class ControlServer(ThreadingHTTPServer):
         self.controller = Controller(receiver, self.schedule_shutdown)
         self.operation_lock = self.controller.operation_lock
         self._status_lock = threading.Lock()
-        self._reading: Future[ControlResult] | None = None
+        self._readings: dict[bool, Future[ControlResult]] = {}
 
-    def read_status(self) -> ControlResult:
-        """Share overlapping browser polls only; never retain a completed snapshot."""
+    def read_status(self, *, grouped: bool = False) -> ControlResult:
+        """Share overlapping polls of the same format only, never a completed snapshot."""
         with self._status_lock:
-            pending = self._reading
+            pending = self._readings.get(grouped)
             if pending is None:
-                self._reading = reading = Future[ControlResult]()
+                self._readings[grouped] = reading = Future[ControlResult]()
         if pending is not None:
             try:
                 return pending.result(timeout=10)
@@ -65,18 +85,21 @@ class ControlServer(ThreadingHTTPServer):
                 return ControlResult(503, {'error': 'Receiver status is taking too long.'})
         try:
             response = self.controller.execute('/api/status', 'GET')
-            result = ControlResult(response.status, _encode_body(response.data), response.mime, response.filename)
+            data = response.data
+            if grouped and response.status == 200 and isinstance(data, dict) and data.get('aircraft'):
+                data = {**data, 'aircraft': [_group_observations(row) for row in data['aircraft']]}
+            result = ControlResult(response.status, _encode_body(data), response.mime, response.filename)
         except Exception:
             result = ControlResult(500, b'{"error":"Receiver status unavailable."}')
         with self._status_lock:
-            if self._reading is reading:
-                self._reading = None
+            if self._readings.get(grouped) is reading:
+                del self._readings[grouped]
         reading.set_result(result)
         return result
 
     def after_write(self) -> None:
         with self._status_lock:
-            self._reading = None
+            self._readings.clear()
 
     def schedule_shutdown(self) -> None:
         threading.Thread(target=self.shutdown,daemon=True).start()
@@ -151,7 +174,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(200,content,mimetypes.guess_type(target.name)[0] or 'application/octet-stream')
         if self.allowed():
             if self.path == '/api/status':
-                return self.send_result(self.server.read_status())
+                grouped = self.headers.get('X-OmniRadar-Fields') == 'grouped-v1'
+                return self.send_result(self.server.read_status(grouped=grouped))
             return self.send_result(self.server.controller.execute(self.path,'GET'))
     def _finish_rejected_post(self) -> None:
         """Drain bounded in-flight bytes so a Windows close preserves the error response."""

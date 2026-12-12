@@ -52,6 +52,22 @@ class NativeFeatureTests(unittest.TestCase):
         self.window.deleteLater();self.app.processEvents();QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
         self.network.stop();self.ui_settings.stop();self.temp.cleanup()
 
+    def test_incomplete_preferences_never_replace_last_valid_values(self):
+        model = self.window.feature_model
+        original = copy.deepcopy((model.value, model.stored))
+        failures = []
+        saves = []
+        model.notice.connect(lambda text, failed: failures.append(failed))
+        for reply in (None, {}, {'settings': {}, 'stored_secrets': {'smtp_password': 'false'}},
+                      {'settings': {'history_enabled': 1}, 'stored_secrets': {}}):
+            with self.subTest(reply=reply), patch.object(model, 'invoke', side_effect=lambda path, data, done: done(reply)):
+                model.load()
+                model.save({'filter_enabled': True}, on_saved=lambda: saves.append(True))
+                self.assertFalse(model.pending)
+                self.assertEqual((model.value, model.stored), original)
+        self.assertEqual(failures, [True] * 8)
+        self.assertFalse(saves)
+
     def test_updates_defer_for_unsaved_display_receiver_and_secret_fields(self):
         page=self.window.feature_preferences
         self.assertFalse(page.has_unsaved_changes())

@@ -7,6 +7,7 @@ import ipaddress
 import json
 import math
 import re
+from typing import Any, Callable, Sequence
 
 
 AIRCRAFT_LIST_PATH = "/aircraftlist.json"
@@ -19,7 +20,7 @@ class RadarcapeError(ValueError):
     """A Radarcape address or aircraft-list response was invalid."""
 
 
-def _number(value):
+def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
@@ -29,14 +30,14 @@ def _number(value):
     return result if math.isfinite(result) else None
 
 
-def _text(value, limit):
+def _text(value: object, limit: int) -> str | None:
     if not isinstance(value, str) or not value or len(value) > limit:
         return None
     value = "".join(char if ord(char) >= 32 else " " for char in value).strip()
     return value or None
 
 
-def _records(payload):
+def _records(payload: object) -> Sequence[object]:
     if isinstance(payload, list):
         if len(payload) > MAX_AIRCRAFT:
             raise RadarcapeError("Radarcape aircraft-list response exceeds 20,000 rows.")
@@ -46,7 +47,7 @@ def _records(payload):
     raise RadarcapeError("Radarcape returned an unsupported aircraft-list JSON schema.")
 
 
-def _report(record, now, max_age):
+def _report(record: dict[str, Any], now: float, max_age: float) -> dict[str, Any] | None:
     address = record.get("hex")
     if not isinstance(address, str):
         return None
@@ -75,10 +76,10 @@ def _report(record, now, max_age):
             or isinstance(available, str) and available and not any(code in available for code in "AMF")):
         return None
 
-    report = {
+    report: dict[str, Any] = {
         "icao": icao,
         "source": {"A": "Radarcape ADS-B", "M": "Radarcape MLAT",
-                   "F": "FlightAware MLAT"}.get(source, "Radarcape aircraft list"),
+                   "F": "FlightAware MLAT"}.get(source or "", "Radarcape aircraft list"),
         "position_age_seconds": position_age if position_age is not None
         and 0 <= position_age <= max_age else None,
         "age_seconds": max(0.0, now - report_time) if report_time is not None else None,
@@ -119,7 +120,8 @@ def _report(record, now, max_age):
     return report
 
 
-def parse_aircraftlist(payload, *, now=None, max_age=DEFAULT_MAX_AGE_SECONDS):
+def parse_aircraftlist(payload: object, *, now: float | None = None,
+                       max_age: float = DEFAULT_MAX_AGE_SECONDS) -> list[dict[str, Any]]:
     """Parse the published aircraft list, preserving the receiver's source attribution."""
     current_time = _number(now) if now is not None else datetime.now(timezone.utc).timestamp()
     freshness = _number(max_age)
@@ -136,7 +138,7 @@ def parse_aircraftlist(payload, *, now=None, max_age=DEFAULT_MAX_AGE_SECONDS):
     return reports
 
 
-def _validated_host(host):
+def _validated_host(host: object) -> str:
     if (not isinstance(host, str) or not host or host.strip() != host
             or len(host) > 253 or any(char in host for char in "/?#@")):
         raise RadarcapeError("Enter a Radarcape hostname or IP address.")
@@ -149,8 +151,9 @@ def _validated_host(host):
     return host
 
 
-def fetch_aircraft(host, port=80, *, timeout=2.0, connection_factory=None,
-                   now=None, max_age=DEFAULT_MAX_AGE_SECONDS):
+def fetch_aircraft(host: str, port: int = 80, *, timeout: float = 2.0,
+                   connection_factory: Callable[..., http.client.HTTPConnection] | None = None,
+                   now: float | None = None, max_age: float = DEFAULT_MAX_AGE_SECONDS) -> list[dict[str, Any]]:
     """Fetch a single bounded, read-only HTTP snapshot from a Radarcape LAN host."""
     host = _validated_host(host)
     if type(port) is not int or not 1 <= port <= 65535:
@@ -166,18 +169,21 @@ def fetch_aircraft(host, port=80, *, timeout=2.0, connection_factory=None,
         if response.status != 200:
             raise RadarcapeError(f"Radarcape aircraft-list request returned HTTP {response.status}.")
         declared_length = response.getheader("Content-Length")
+        length = None
         if declared_length is not None:
+            if not declared_length.isascii() or not declared_length.isdecimal():
+                raise RadarcapeError("Radarcape sent an invalid response length.")
             try:
                 length = int(declared_length)
             except ValueError as error:
                 raise RadarcapeError("Radarcape sent an invalid response length.") from error
-            if length < 0:
-                raise RadarcapeError("Radarcape sent an invalid response length.")
             if length > MAX_RESPONSE_BYTES:
                 raise RadarcapeError("Radarcape aircraft-list response exceeds 2 MB.")
         payload_bytes = response.read(MAX_RESPONSE_BYTES + 1)
         if len(payload_bytes) > MAX_RESPONSE_BYTES:
             raise RadarcapeError("Radarcape aircraft-list response exceeds 2 MB.")
+        if length is not None and len(payload_bytes) != length:
+            raise RadarcapeError("Radarcape response length did not match the received data.")
         try:
             payload = json.loads(payload_bytes.decode("utf-8"))
         except (ValueError, RecursionError) as error:

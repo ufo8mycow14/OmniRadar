@@ -115,6 +115,35 @@ class ReceiverCoverageTests(unittest.TestCase):
                 recorder.close()
             self.assertEqual(recorder.written,4096)
 
+    def test_serial_timeout_is_not_a_tcp_disconnect(self):
+        receiver = Receiver.__new__(Receiver)
+        receiver.stop_event = threading.Event()
+        receiver.capture = None
+        receiver.aircraft = Mock()
+        receiver.outputs = {}
+        receiver.frames = 0
+        source = Mock()
+        source.read.side_effect = [b'', b'MSG,3,', b'1\r\n']
+        receiver.aircraft.ingest_sbs.side_effect = lambda line: receiver.stop_event.set()
+        with patch('serial.Serial', return_value=source) as opened:
+            receiver._stream(dict(receiver='sbs-serial', serial_port='fixture', baudrate=115200, global_timeout=0))
+        opened.assert_called_once_with('fixture', 115200, timeout=1)
+        self.assertEqual(source.read.call_count, 3)
+        source.recv.assert_not_called()
+        receiver.aircraft.ingest_sbs.assert_called_once_with('MSG,3,1\r')
+        self.assertEqual(receiver.frames, 1)
+
+    def test_tcp_setup_failure_closes_socket_before_reconnect(self):
+        receiver = Receiver.__new__(Receiver)
+        receiver.connection = None
+        source = Mock()
+        source.settimeout.side_effect = OSError('Connection closed during setup')
+        with patch('frw.runtime.socket.create_connection', return_value=source):
+            with self.assertRaisesRegex(OSError, 'during setup'):
+                receiver._stream(dict(receiver='sbs-tcp', host='localhost', input_port=5000, global_timeout=0))
+        source.close.assert_called_once_with()
+        self.assertIsNone(receiver.connection)
+
     def test_sbs_archive_precedes_validation_and_retains_endings(self):
         with TemporaryDirectory() as directory:
             receiver = Receiver.__new__(Receiver)

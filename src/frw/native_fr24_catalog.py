@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import json
+from typing import Any, Callable, Iterable
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+)
 
+from .fr24_api import Fr24Overlay
 from .fr24_catalog import BY_KEY, ENDPOINTS, MAX_RESPONSE_CHARS, make_query
 
 
@@ -16,11 +20,11 @@ class _ResultSignals(QObject):
 
 
 class _QueryTask(QRunnable):
-    def __init__(self, overlay, path, params, signals):
+    def __init__(self, overlay: Fr24Overlay, path: str, params: dict[str, Any], signals: _ResultSignals) -> None:
         super().__init__()
         self.overlay, self.path, self.params, self.signals = overlay, path, params, signals
 
-    def run(self):
+    def run(self) -> None:
         try:
             value = self.overlay.request_json(self.path, self.params)
             self.signals.done.emit(value, None)
@@ -31,12 +35,13 @@ class _QueryTask(QRunnable):
 class Fr24CatalogDialog(QDialog):
     """Issue one bounded API query at a time; render the complete response locally."""
 
-    def __init__(self, overlay, parent=None, *, bounds_provider=None):
+    def __init__(self, overlay: Fr24Overlay, parent: QWidget | None = None, *,
+                 bounds_provider: Callable[[], Iterable[float]] | None = None) -> None:
         super().__init__(parent)
         self.overlay = overlay
         self._bounds_provider = bounds_provider
-        self.fields = {}
-        self.map_bounds_button = None
+        self.fields: dict[str, QLineEdit | QComboBox] = {}
+        self.map_bounds_button: QPushButton | None = None
         self.busy = False
         self._closed = False
         self.pool = QThreadPool.globalInstance()
@@ -105,7 +110,7 @@ class Fr24CatalogDialog(QDialog):
         find_shortcut.activated.connect(self._focus_find)
         self._fields_changed()
 
-    def _fields_changed(self, *_):
+    def _fields_changed(self, *_: object) -> None:
         self.output.clear()
         self.status.setText("Ready")
         while self.form.rowCount():
@@ -158,10 +163,11 @@ class Fr24CatalogDialog(QDialog):
             elif key == "period" and isinstance(edit, QComboBox):
                 edit.setCurrentText("24h")
 
-    def run_query(self):
+    def run_query(self) -> None:
         if self.busy:
             return
-        if 'limit' in self.fields and not self.fields['limit'].text().strip():
+        limit = self.fields.get('limit')
+        if isinstance(limit, QLineEdit) and not limit.text().strip():
             self.status.setText('Enter a result cap before running this query.')
             return
         try:
@@ -179,24 +185,25 @@ class Fr24CatalogDialog(QDialog):
         self.output.clear()
         self.pool.start(_QueryTask(self.overlay, path, params, self.signals))
 
-    def use_current_map_bounds(self):
-        if "bounds" not in self.fields or not callable(self._bounds_provider):
+    def use_current_map_bounds(self) -> None:
+        bounds = self.fields.get("bounds")
+        if not isinstance(bounds, QLineEdit) or not callable(self._bounds_provider):
             return
         north, south, west, east = self._bounds_provider()
-        self.fields["bounds"].setText(",".join(format(v, ".7g") for v in (north, south, west, east)))
+        bounds.setText(",".join(format(v, ".7g") for v in (north, south, west, east)))
 
-    def _focus_find(self):
+    def _focus_find(self) -> None:
         self.find_edit.setFocus()
         self.find_edit.selectAll()
 
-    def _find_from_start(self, query):
+    def _find_from_start(self, query: str) -> None:
         cursor = self.output.textCursor()
         cursor.movePosition(cursor.MoveOperation.Start)
         self.output.setTextCursor(cursor)
         if query.strip():
             self.find_next()
 
-    def find_next(self):
+    def find_next(self) -> bool:
         needle = self.find_edit.text().strip()
         if not needle or not self.output.toPlainText():
             return False
@@ -210,7 +217,7 @@ class Fr24CatalogDialog(QDialog):
             self.status.setText(f"No match for '{needle}' in current response.")
         return found
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent) -> None:
         self._closed = True
         try:
             self.signals.done.disconnect(self._finished)
@@ -219,7 +226,7 @@ class Fr24CatalogDialog(QDialog):
         self.output.clear()
         super().closeEvent(event)
 
-    def _finished(self, value, error):
+    def _finished(self, value: object, error: Exception | None) -> None:
         if self._closed:
             return
         self.busy = False

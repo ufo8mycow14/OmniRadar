@@ -121,6 +121,47 @@ class ControllerTests(unittest.TestCase):
                 server.shutdown()
                 worker.join(3)
 
+    def test_browser_status_groups_equal_observations_without_changing_other_readers(self):
+        fields = {f'measurement_{index}': 12.25 for index in range(20)}
+        sources = dict.fromkeys(fields, 'SBS/BaseStation input')
+        sources['measurement_3'] = 'Mode S'
+        fields['measurement_4'] = 12.5
+        ages = dict.fromkeys(fields, 2.3)
+        ages['measurement_5'] = 2.4
+        row = {'icao': 'ABC123', 'field_sources': sources, 'field_times': fields, 'field_ages': ages}
+        partial = {**row, 'field_ages': {}}
+        invalid_time = {**row, 'field_times': {**fields, 'measurement_1': False}}
+        invalid_source = {**row, 'field_sources': {**sources, 'measurement_2': ['Mode S']}}
+        data = {'aircraft': [row, partial, invalid_time, invalid_source, {'icao': '123ABC'}], 'messages': 4}
+        original = json.loads(json.dumps(data))
+        with ControlServer(('127.0.0.1', 0), self.receiver, ROOT/'src/frw/web') as server, \
+                patch.object(server.controller, 'execute', return_value=ControlResult(200, data)):
+            worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .05}, daemon=True)
+            worker.start()
+            try:
+                def read(preference):
+                    headers = {'Authorization': 'Bearer ' + server.token, 'X-OmniRadar-Fields': preference}
+                    request = urllib.request.Request(server.url + 'api/status', headers=headers)
+                    with urllib.request.urlopen(request, timeout=3) as response:
+                        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                        return json.load(response)
+
+                packed = read('grouped-v1')
+                self.assertEqual(read('unknown'), original)
+                self.assertEqual(data, original)
+                self.assertEqual(packed['messages'], 4)
+                self.assertEqual(packed['aircraft'][1:], original['aircraft'][1:])
+                compact = packed['aircraft'][0]
+                self.assertLess(len(json.dumps(compact)), len(json.dumps(row)) // 2)
+                groups = compact.pop('field_groups')
+                self.assertEqual(len(groups), 4)
+                for index, key in enumerate(('field_times', 'field_ages', 'field_sources')):
+                    compact[key] = {name: group[index] for group in groups for name in group[3]}
+                self.assertEqual(packed, original)
+            finally:
+                server.shutdown()
+                worker.join(3)
+
     def test_overlapping_status_shares_only_authenticated_reads_before_a_write(self):
         started, joined, release = threading.Event(), threading.Event(), threading.Event()
         samples = []
@@ -163,13 +204,14 @@ class ControllerTests(unittest.TestCase):
                 second = pool.submit(get_status)
                 self.assertTrue(joined.wait(2))
                 self.assertEqual(samples, [1])
+                self.assertEqual(json.loads(server.read_status(grouped=True).data)['sample'], 2)
                 write = urllib.request.Request(server.url + 'api/settings', data=b'{}', headers=headers)
                 with urllib.request.urlopen(write, timeout=2) as response:
                     self.assertTrue(json.load(response)['ok'])
-                self.assertEqual(get_status(), 2)
+                self.assertEqual(get_status(), 3)
                 release.set()
                 self.assertEqual((first.result(), second.result()), (1, 1))
-                self.assertEqual(get_status(), 3)
+                self.assertEqual(get_status(), 4)
             finally:
                 release.set()
                 server.shutdown()

@@ -16,7 +16,7 @@ try:
 except ImportError as error:
     raise unittest.SkipTest('PySide6 Essentials are needed for native message feed tests.') from error
 
-from frw.native_acars import AcarsFeedPanel
+from frw.native_acars import AcarsFeedPanel, _receive_timestamp
 from frw.acars_feed import build_acars_feed
 
 
@@ -130,6 +130,23 @@ class NativeAcarsFeedTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual([row['id'] for row in self.panel._messages], ['new'])
         self.assertNotIn('old', self.panel._cards)
+
+    def test_invalid_receipt_times_cannot_hide_later_messages(self):
+        for stamp in (True, -1, float('nan'), float('inf'), '9', 10**400):
+            self.assertIsNone(_receive_timestamp({'received_at': stamp, 'timestamp': 8}))
+        self.assertEqual(_receive_timestamp({'timestamp': 0}), 0.0)
+        with tempfile.TemporaryDirectory() as directory:
+            settings = QSettings(str(Path(directory) / 'ui.ini'), QSettings.Format.IniFormat)
+            settings.setValue('workspace/acars/clearThrough', float('inf'))
+            settings.setValue('workspace/acars/clearAtIds', [['invalid']])
+            panel = AcarsFeedPanel(settings=settings)
+            self.addCleanup(panel.close)
+            panel.set_feed({'available': True, 'total': 1, 'sources': [], 'messages': [
+                {'id': 'current', 'received_at': 15, 'protocol': 'acars', 'text': 'Reported'},
+            ]})
+            self.assertIn('current', panel._cards)
+            panel.clear_feed()
+            self.assertEqual(settings.value('workspace/acars/clearThrough'), 15)
 
     def test_clear_cursor_and_filter_preferences_persist_in_profile_settings(self):
         with tempfile.TemporaryDirectory() as directory:

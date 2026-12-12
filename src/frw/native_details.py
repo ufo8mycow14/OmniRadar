@@ -1,24 +1,29 @@
 """Native aircraft telemetry panel for the standalone Windows application."""
 from __future__ import annotations
 
-import math
-import json
 import base64
 import html
+import json
+import math
 import re
 import time
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from typing import Any, TypedDict
 
-from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QPointF, QRectF, QSize, Qt, QTimer, Signal, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImageReader, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import (
+    QBuffer, QByteArray, QIODevice, QPointF, QRectF, QSettings, QSize, Qt, QTimer, QUrl, Signal,
+)
+from PySide6.QtGui import (
+    QColor, QDesktopServices, QFocusEvent, QFont, QIcon, QImageReader, QKeyEvent, QMouseEvent, QPainter,
+    QPainterPath, QPaintEvent, QPen, QPixmap, QResizeEvent,
+)
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-    QSizePolicy, QToolButton, QToolTip, QVBoxLayout, QWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+    QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
-from .native_detail_layout import (
-    AircraftDetailLayoutDialog, load_layout, normalize_layout, save_layout,
-)
+
+from .native_detail_layout import AircraftDetailLayoutDialog, load_layout, normalize_layout, save_layout
 
 
 GROUPS = [
@@ -153,19 +158,19 @@ API_FLIGHT_FIELDS = (
 )
 
 
-def _present(value):
+def _present(value: Any) -> bool:
     if isinstance(value, (list, tuple)):
         return bool(value)
     return value is not None and value != ""
 
 
-def _finite_number(value):
+def _finite_number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     return float(value)
 
 
-def _fmt_number(value, unit="", digits=0):
+def _fmt_number(value: Any, unit: str = "", digits: int = 0) -> str:
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
         return "Unavailable"
     text = f"{value:,.{digits}f}"
@@ -174,7 +179,9 @@ def _fmt_number(value, unit="", digits=0):
     return f"{text} {unit}" if unit else text
 
 
-def _age_text(seconds):
+def _age_text(seconds: float | None) -> str:
+    if seconds is None or not math.isfinite(seconds):
+        return "Age not reported"
     seconds = max(0, int(seconds))
     if seconds < 60:
         return f"{seconds}s ago"
@@ -183,7 +190,7 @@ def _age_text(seconds):
     return f"{seconds // 3600}h ago"
 
 
-def _api_display_value(value):
+def _api_display_value(value: Any) -> str:
     try:
         if isinstance(value, (dict, list, tuple)):
             text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
@@ -194,7 +201,7 @@ def _api_display_value(value):
     return text if len(text) <= 4096 else text[:4093] + "…"
 
 
-def _display(key, value, kind, detail):
+def _display(key: str, value: Any, kind: str, detail: dict[str, Any]) -> str:
     if not _present(value):
         return "Not received"
     if kind == "feet": return _fmt_number(value, "ft")
@@ -227,7 +234,7 @@ def _display(key, value, kind, detail):
     return str(value)
 
 
-def _label(text="", name="", *, selectable=False):
+def _label(text: str = "", name: str = "", *, selectable: bool = False) -> QLabel:
     label = QLabel(text)
     label.setObjectName(name)
     label.setTextFormat(Qt.TextFormat.PlainText)
@@ -240,7 +247,7 @@ def _label(text="", name="", *, selectable=False):
 
 
 class _MetricCard(QFrame):
-    def __init__(self, title):
+    def __init__(self, title: str) -> None:
         super().__init__()
         self.setObjectName("flightMetric")
         self.setMinimumWidth(0)
@@ -253,9 +260,9 @@ class _MetricCard(QFrame):
         self.note = _label("Not received", "fieldNote")
         for label in (self.caption, self.value, self.source, self.note):
             layout.addWidget(label)
-        self.field_key = None
+        self.field_key: str | None = None
 
-    def set_value(self, key, value, source, note):
+    def set_value(self, key: str, value: Any, source: str, note: str) -> None:
         self.field_key = key
         self.value.setText(value)
         self.source.setText(source)
@@ -267,7 +274,7 @@ class _MetricCard(QFrame):
 class _DetailSection(QFrame):
     """A native, keyboard-operable disclosure with stable expansion state."""
 
-    def __init__(self, title):
+    def __init__(self, title: str) -> None:
         super().__init__()
         self.setObjectName("broadcastSection")
         self.setMinimumWidth(0)
@@ -295,10 +302,18 @@ class _DetailSection(QFrame):
         self.toggle.toggled.connect(self._set_expanded)
         self._set_expanded(False)
 
-    def _set_expanded(self, expanded):
+    def _set_expanded(self, expanded: bool) -> None:
         self.body.setVisible(expanded)
         self.toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
         self.toggle.setAccessibleDescription("Expanded" if expanded else "Collapsed")
+
+
+_InspectionPoint = tuple[float, float, str, str]
+
+
+class _LayoutSection(TypedDict):
+    title: str
+    widget: QWidget
 
 
 class _CustomGroup(TypedDict):
@@ -309,14 +324,14 @@ class _CustomGroup(TypedDict):
 class HistoryChart(QWidget):
     """Compact dark chart with gaps between sparse, timestamped reports."""
 
-    def __init__(self, series, unit, parent=None):
+    def __init__(self, series: Sequence[tuple[str, str, str]], unit: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.series = series
         self.unit = unit
-        self.samples = []
-        self.inspection_points = []
-        self.inspection_index = None
-        self.plot_points = []
+        self.samples: list[dict[str, Any]] = []
+        self.inspection_points: list[_InspectionPoint] = []
+        self.inspection_index: int | None = None
+        self.plot_points: list[tuple[QPointF, _InspectionPoint]] = []
         self.setMinimumWidth(0)
         self.setFixedHeight(116)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -325,10 +340,10 @@ class HistoryChart(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
 
-    def sizeHint(self):
+    def sizeHint(self) -> QSize:
         return QSize(280, 116)
 
-    def set_samples(self, samples):
+    def set_samples(self, samples: Sequence[dict[str, Any]]) -> None:
         self.samples = list(samples or [])[-300:]
         previous = (self.inspection_points[self.inspection_index]
                     if self.inspection_index is not None and self.inspection_index < len(self.inspection_points) else None)
@@ -358,12 +373,12 @@ class HistoryChart(QWidget):
                                           self._inspection_text(self.inspection_points[self.inspection_index]) + ".")
         self.update()
 
-    def _inspection_text(self, point):
+    def _inspection_text(self, point: _InspectionPoint) -> str:
         stamp, value, label, _color = point
         moment = datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         return f"{label} {str(value)} {self.unit} at {moment}"
 
-    def _select_inspection_point(self, index):
+    def _select_inspection_point(self, index: int) -> None:
         if not self.inspection_points:
             return
         self.inspection_index = index % len(self.inspection_points)
@@ -374,7 +389,7 @@ class HistoryChart(QWidget):
         self.setToolTip(detail)
         self.update()
 
-    def keyPressEvent(self, event):
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self.inspection_points:
             step = -1 if event.key() == Qt.Key.Key_Left else 1
             current = self.inspection_index
@@ -383,7 +398,7 @@ class HistoryChart(QWidget):
             return
         super().keyPressEvent(event)
 
-    def mouseMoveEvent(self, event):
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self.plot_points:
             pointer = event.position()
             _distance, index, point = min(
@@ -398,7 +413,7 @@ class HistoryChart(QWidget):
         QToolTip.hideText()
         super().mouseMoveEvent(event)
 
-    def mousePressEvent(self, event):
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.plot_points:
             pointer = event.position()
             distance, _index, point = min(
@@ -413,7 +428,7 @@ class HistoryChart(QWidget):
                 return
         super().mousePressEvent(event)
 
-    def series_points(self, now=None):
+    def series_points(self, now: float | None = None) -> list[tuple[str, str, list[tuple[float, float]]]]:
         """Use field report times, with sample time for legacy records lacking them."""
         now = time.time() if now is None else now
         result = []
@@ -437,7 +452,7 @@ class HistoryChart(QWidget):
         return result
 
     @staticmethod
-    def segments(points):
+    def segments(points: list[tuple[float, float]]) -> list[list[tuple[float, float]]]:
         result: list[list[tuple[float, float]]] = []
         for point in points:
             if not result or point[0] - result[-1][-1][0] > 30:
@@ -446,7 +461,7 @@ class HistoryChart(QWidget):
         return result
 
     @staticmethod
-    def value_ticks(values, target_count=4):
+    def value_ticks(values: Sequence[float], target_count: int = 4) -> list[float]:
         """Return rounded axis ticks that comfortably contain the received values."""
         low, high = min(values), max(values)
         if low == high:
@@ -462,7 +477,7 @@ class HistoryChart(QWidget):
         count = round((last - first) / step)
         return [round(first + index * step, 10) for index in range(count + 1)]
 
-    def paintEvent(self, _event):
+    def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor("#142635"))
@@ -483,7 +498,7 @@ class HistoryChart(QWidget):
         axis_width = max(painter.fontMetrics().horizontalAdvance(f"{value:,.0f}") for value in (low, high)) + 9
         rect = QRectF(self.rect().adjusted(axis_width, 27, -6, -22))
 
-        def screen_point(stamp, value):
+        def screen_point(stamp: float, value: float) -> QPointF:
             return QPointF(rect.left() + (stamp - (now - 600)) / 600 * rect.width(),
                            rect.bottom() - (value - low) / (high - low) * rect.height())
 
@@ -529,11 +544,11 @@ class HistoryChart(QWidget):
             painter.drawText(QRectF(x + 12, 1, legend_width - 15, 18), Qt.AlignmentFlag.AlignLeft, label)
         painter.end()
 
-    def focusInEvent(self, event):
+    def focusInEvent(self, event: QFocusEvent) -> None:
         self.update()
         super().focusInEvent(event)
 
-    def focusOutEvent(self, event):
+    def focusOutEvent(self, event: QFocusEvent) -> None:
         self.update()
         super().focusOutEvent(event)
 
@@ -550,52 +565,50 @@ class NativeAircraftDetails(QWidget):
     photoProviderRequested = Signal(str, str, str, int)
     airframesLookupRequested = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.snapshot = {}
-        self.pending_enrichment = {}
+        self.snapshot: dict[str, Any] = {}
+        self.pending_enrichment: dict[str, dict[str, Any]] = {}
         self.input_type = "usb"
         self.connection_error = False
         self.lost = False
         self.updated_at = time.time()
         self.error_message = ""
-        self.rows = {}
-        self.extra_rows = {}
-        self.extra_notes = {}
-        self.row_widgets = {}
-        self.sections = {}
-        self.field_section_ids = {}
-        self.layout_settings = None
-        self.detail_layout = None
+        self.rows: dict[str, tuple[QLabel, QLabel, str, str]] = {}
+        self.extra_rows: dict[str, tuple[QLabel, QLabel]] = {}
+        self.extra_notes: dict[str, QLabel] = {}
+        self.row_widgets: dict[str, tuple[QLabel, QLabel, QLabel]] = {}
+        self.sections: dict[str, _DetailSection] = {}
+        self.field_section_ids: dict[str, str] = {}
+        self.layout_settings: QSettings | None = None
+        self.detail_layout: dict[str, Any] | None = None
         self.custom_group_widgets: dict[str, _CustomGroup] = {}
         self.custom_group_rows: dict[str, dict[tuple[str, str], tuple[QLabel, QLabel]]] = {}
-        self.layout_sections = {}
-        self.layout_fields = {}
-        self.layout_catalog = []
-        self.layout_source_widgets = {}
-        self.layout_value_sources = {}
-        self.layout_field_labels = {}
-        self.layout_field_data_visibility = {}
-        self.layout_grid_specs = {}
-        self.layout_data_visibility = {}
-        self.overview_metric_grid = None
-        self.overview_summary_grid = None
-        self.history_chart_frame = None
-        self.api_position_rows = {}
-        self.api_flight_rows = {}
-        self.api_position_section = None
-        self.api_flight_section = None
+        self.layout_sections: dict[str, _LayoutSection] = {}
+        self.layout_fields: dict[str, dict[str, tuple[QWidget, ...]]] = {}
+        self.layout_value_sources: dict[tuple[str, str], Callable[[], str]] = {}
+        self.layout_field_labels: dict[str, dict[str, str]] = {}
+        self.layout_field_data_visibility: dict[tuple[str, str], bool] = {}
+        self.layout_grid_specs: dict[str, tuple[str, QGridLayout, Callable[[], Sequence[str]], int]] = {}
+        self.layout_data_visibility: dict[str, bool] = {}
+        self.overview_metric_grid: QGridLayout | None = None
+        self.overview_summary_grid: QGridLayout | None = None
+        self.history_chart_frame: QFrame | None = None
+        self.api_position_rows: dict[tuple[str, str], tuple[QLabel, QLabel]] = {}
+        self.api_flight_rows: dict[tuple[str, str], tuple[QLabel, QLabel]] = {}
+        self.api_position_section: _DetailSection | None = None
+        self.api_flight_section: _DetailSection | None = None
         self.display_detached = False
-        self.selected_api_detail_identity = None
+        self.selected_api_detail_identity: tuple[str | None, str | None, str | None] | None = None
         self.photo_request_sequence = 0
-        self.photo_request_target = None
-        self.photo_display_target = None
-        self.photo_auto_target = None
-        self.photo_auto_provider = None
+        self.photo_request_target: tuple[str, str] | None = None
+        self.photo_display_target: tuple[str, str] | None = None
+        self.photo_auto_target: tuple[str, str] | None = None
+        self.photo_auto_provider: str | None = None
         self.photo_request_provider = "planefinder"
         self.airframes_lookup_pending = False
         self.airframes_request_status = ""
-        self.photo_display_provider = None
+        self.photo_display_provider: str | None = None
         self.setObjectName("aircraftDetails")
         self.setMinimumWidth(0)
         self._build()
@@ -604,17 +617,16 @@ class NativeAircraftDetails(QWidget):
         self.age_timer.timeout.connect(self._refresh_ages)
         self.age_timer.start(1000)
 
-    def _register_section(self, section_id, title, widget):
+    def _register_section(self, section_id: str, title: str, widget: QWidget) -> None:
         self.layout_sections[section_id] = {"title": title, "widget": widget}
         self.layout_data_visibility[section_id] = True
 
-    def _register_field(self, section_id, field_id, label, widgets):
-        if not isinstance(widgets, (tuple, list)):
+    def _register_field(self, section_id: str, field_id: str, label: str, widgets: QWidget | Sequence[QWidget]) -> None:
+        if isinstance(widgets, QWidget):
             widgets = (widgets,)
         self.layout_fields.setdefault(section_id, {})[field_id] = tuple(widgets)
         self.layout_field_labels.setdefault(section_id, {})[field_id] = label
         self.layout_field_data_visibility.setdefault((section_id, field_id), True)
-        self.layout_source_widgets[(section_id, field_id)] = tuple(widgets)
         value_widget = self._field_value_widget(widgets)
         def read_value() -> str:
             source = value_widget if isinstance(value_widget, QLabel) else getattr(value_widget, 'value', None)
@@ -623,7 +635,7 @@ class NativeAircraftDetails(QWidget):
         self.layout_value_sources[(section_id, field_id)] = read_value
 
     @staticmethod
-    def _field_value_widget(widgets):
+    def _field_value_widget(widgets: Sequence[QWidget]) -> QWidget | None:
         for widget in widgets:
             if isinstance(widget, QWidget) and widget.objectName() in ("summaryValue",):
                 return widget
@@ -637,7 +649,7 @@ class NativeAircraftDetails(QWidget):
                     return value
         return widgets[1] if len(widgets) > 1 else (widgets[0] if widgets else None)
 
-    def _layout_catalog_data(self):
+    def _layout_catalog_data(self) -> list[dict[str, Any]]:
         return [
             {
                 "id": section_id,
@@ -650,13 +662,13 @@ class NativeAircraftDetails(QWidget):
             for section_id, section in self.layout_sections.items()
         ]
 
-    def set_layout_settings(self, settings):
+    def set_layout_settings(self, settings: QSettings) -> None:
         """Use the desktop's existing persisted UI settings for layout choices."""
         self.layout_settings = settings
         self.detail_layout = load_layout(settings=self.layout_settings, catalog=self._layout_catalog_data())
         self._apply_layout()
 
-    def set_detached(self, detached):
+    def set_detached(self, detached: bool) -> None:
         self.display_detached = bool(detached)
         self.detach_button.setText("Dock" if self.display_detached else "Detach")
         self.detach_button.setAccessibleName(
@@ -667,15 +679,15 @@ class NativeAircraftDetails(QWidget):
         self._apply_layout()
 
     @property
-    def is_detached(self):
+    def is_detached(self) -> bool:
         return self.display_detached
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if self.layout_sections and event.oldSize().width() != event.size().width():
             self._apply_layout()
 
-    def _open_layout_editor(self):
+    def _open_layout_editor(self) -> None:
         catalog = self._layout_catalog_data()
         self.detail_layout = normalize_layout(self.detail_layout, catalog)
         dialog = AircraftDetailLayoutDialog(catalog, self.detail_layout, self)
@@ -685,11 +697,13 @@ class NativeAircraftDetails(QWidget):
         save_layout(self.detail_layout, settings=self.layout_settings)
         self._apply_layout()
 
-    def _configured_title(self, section_id):
+    def _configured_title(self, section_id: str) -> str:
         section = (self.detail_layout or {}).get("sections", {}).get(section_id, {})
-        return str(section.get("title") or self.layout_sections.get(section_id, {}).get("title") or section_id)
+        original = self.layout_sections.get(section_id)
+        return str(section.get("title") or (original and original["title"]) or section_id)
 
-    def _apply_grid_layout(self, section_id, grid, field_ids, column_count, *, row_height=2):
+    def _apply_grid_layout(self, section_id: str, grid: QGridLayout, field_ids: Sequence[str],
+                           column_count: int, *, row_height: int = 2) -> None:
         config = (self.detail_layout or {}).get("sections", {}).get(section_id, {}).get("fields", {})
         ordered = sorted(field_ids, key=lambda field_id: (config.get(field_id, {}).get("order", 0), field_id))
         while grid.count():
@@ -734,7 +748,7 @@ class NativeAircraftDetails(QWidget):
         for column in range(max(grid.columnCount(), used_columns)):
             grid.setColumnStretch(column, int(column < used_columns))
 
-    def _apply_layout(self):
+    def _apply_layout(self) -> None:
         if not self.layout_sections:
             return
         catalog = self._layout_catalog_data()
@@ -772,6 +786,8 @@ class NativeAircraftDetails(QWidget):
             # Metric cards occupy a separate grid from position summary fields.
             for field_id in metric_fields:
                 card = self.layout_fields["overview"][field_id][0]
+                if not isinstance(card, _MetricCard):
+                    continue
                 options = sections["overview"].get("fields", {}).get(field_id, {})
                 caption = options.get("label") or self.layout_field_labels["overview"][field_id]
                 card.caption.setText(caption)
@@ -811,7 +827,7 @@ class NativeAircraftDetails(QWidget):
         self._reorder_content_sections()
         self._apply_text_size()
 
-    def _apply_airframes_flight_labels(self):
+    def _apply_airframes_flight_labels(self) -> None:
         flight = self.snapshot.get("flight")
         if not isinstance(flight, dict):
             return
@@ -825,9 +841,11 @@ class NativeAircraftDetails(QWidget):
                 continue
             kind = flight.get(kind_key)
             suffix = f" ({kind})" if kind in ("scheduled", "estimated", "actual") else ""
-            self.layout_fields["airframes"][field_id][0].setText(title + suffix)
+            caption = self.layout_fields["airframes"][field_id][0]
+            if isinstance(caption, QLabel):
+                caption.setText(title + suffix)
 
-    def _apply_text_size(self):
+    def _apply_text_size(self) -> None:
         size = (self.detail_layout or {}).get("text_size", "standard")
         if size == self._applied_text_size:
             return
@@ -840,7 +858,7 @@ class NativeAircraftDetails(QWidget):
         self._applied_text_size = size
         self.setStyleSheet(stylesheet)
 
-    def _sync_custom_group_widgets(self, groups):
+    def _sync_custom_group_widgets(self, groups: dict[str, dict[str, Any]]) -> None:
         for group_id in list(self.custom_group_widgets):
             if group_id not in groups:
                 section = self.custom_group_widgets.pop(group_id)["section"]
@@ -897,7 +915,7 @@ class NativeAircraftDetails(QWidget):
             group["section"].empty.setVisible(not items)
             group["section"].setVisible(bool(config.get("visible", True)))
 
-    def _reorder_content_sections(self):
+    def _reorder_content_sections(self) -> None:
         if self.detail_layout is None:
             return
         groups = self.detail_layout.get("custom_groups", {})
@@ -914,7 +932,7 @@ class NativeAircraftDetails(QWidget):
         for index, (_order, _section_id, widget) in enumerate(entries):
             self.content_layout.insertWidget(index, widget)
 
-    def _build_api_data_sections(self):
+    def _build_api_data_sections(self) -> None:
         self.api_position_section, self.api_position_grid = self._build_api_data_section(
             "api_positions", "External aircraft positions", API_POSITION_FIELDS
         )
@@ -922,7 +940,8 @@ class NativeAircraftDetails(QWidget):
             "api_flights", "External flight information", API_FLIGHT_FIELDS
         )
 
-    def _build_api_data_section(self, section_id, title, fields):
+    def _build_api_data_section(self, section_id: str, title: str,
+                                fields: Sequence[tuple[str, ...]]) -> tuple[_DetailSection, QGridLayout]:
         section = _DetailSection(title)
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
@@ -950,12 +969,12 @@ class NativeAircraftDetails(QWidget):
         self.content_layout.addWidget(section)
         self._register_section(section_id, title, section)
         self.layout_grid_specs[section_id] = (
-            section_id, grid, lambda sid=section_id: list(self.layout_fields.get(sid, {})), 1
+            section_id, grid, lambda: list(self.layout_fields.get(section_id, {})), 1
         )
         return section, grid
 
     @staticmethod
-    def _format_api_data_field(key, value, kind):
+    def _format_api_data_field(key: str, value: Any, kind: str) -> str:
         leaf = key.rsplit(".", 1)[-1].casefold()
         if (kind == "timestamp" or leaf in ("time_position", "last_contact", "last_movement", "last_seen")
                 or re.fullmatch(r"(scheduled|estimated|actual|predicted)_(out|off|in|on)", leaf)):
@@ -993,7 +1012,7 @@ class NativeAircraftDetails(QWidget):
             return f"{value:.6f}" if isinstance(value, (int, float)) and math.isfinite(value) else _api_display_value(value)
         return _api_display_value(value)
 
-    def _render_api_data(self, api_data):
+    def _render_api_data(self, api_data: dict[str, Any] | None) -> None:
         if not isinstance(api_data, dict):
             api_data = {}
         for section_id, property_name, fields, rows, section in (
@@ -1047,7 +1066,7 @@ class NativeAircraftDetails(QWidget):
             self._set_section_caption(section_id, len(records))
 
     @staticmethod
-    def _flatten_api_attributes(value, prefix="", *, max_depth=6):
+    def _flatten_api_attributes(value: Any, prefix: str = "", *, max_depth: int = 6) -> list[tuple[str, Any]]:
         flattened: list[tuple[str, Any]] = []
         if not isinstance(value, dict):
             return flattened
@@ -1069,7 +1088,7 @@ class NativeAircraftDetails(QWidget):
         return flattened[:300]
 
     @staticmethod
-    def _api_path_label(path):
+    def _api_path_label(path: str) -> str:
         leaf = path.rsplit(".", 1)[-1].casefold()
         movement = {
             "out": "Gate departure", "off": "Runway departure",
@@ -1096,7 +1115,7 @@ class NativeAircraftDetails(QWidget):
                          else part for part in parts if part)
         return label[:1].upper() + label[1:]
 
-    def _ensure_api_data_field(self, section_id, provider, path):
+    def _ensure_api_data_field(self, section_id: str, provider: str, path: str) -> None:
         field_id = f"{provider}:{path}"
         if field_id in self.layout_fields.get(section_id, {}):
             return
@@ -1112,23 +1131,23 @@ class NativeAircraftDetails(QWidget):
         grid.addWidget(value, 0, 1)
         self.detail_layout = normalize_layout(self.detail_layout, self._layout_catalog_data())
 
-    def _is_field_layout_visible(self, section_id, field_id):
+    def _is_field_layout_visible(self, section_id: str, field_id: str) -> bool:
         field = ((self.detail_layout or {}).get("sections", {}).get(section_id, {})
                  .get("fields", {}).get(field_id, {}))
-        return field.get("visible", True)
+        return bool(field.get("visible", True))
 
-    def _is_section_layout_visible(self, section_id):
+    def _is_section_layout_visible(self, section_id: str) -> bool:
         section = ((self.detail_layout or {}).get("sections", {}).get(section_id, {}))
-        return section.get("visible", True)
+        return bool(section.get("visible", True))
 
-    def _set_section_caption(self, section_id, count=None):
+    def _set_section_caption(self, section_id: str, count: int | None = None) -> None:
         section = self.layout_sections.get(section_id)
         if not section or not isinstance(section["widget"], _DetailSection):
             return
         title = self._configured_title(section_id).replace("&", "&&")
         section["widget"].toggle.setText(title + (f"  ·  {count}" if count is not None else ""))
 
-    def _build(self):
+    def _build(self) -> None:
         self._base_stylesheet = """
             QWidget#aircraftDetails, QWidget#detailsContent { background: #10202e; color: #e6eff5; }
             QWidget#aircraftDetails QLabel { background: transparent; border: none; padding: 0; color: #e6eff5; font: 10pt 'Segoe UI'; }
@@ -1309,7 +1328,6 @@ class NativeAircraftDetails(QWidget):
         self.history_section.body_layout.addWidget(history_section)
         self.content_layout.addWidget(self.history_section)
         self._register_section("history", "Report history", self.history_section)
-        self.field_layouts = {}
         for title, fields in GROUPS:
             self._add_field_section(title, fields)
         self.planefinder_section = _DetailSection("Plane Finder aircraft details")
@@ -1456,7 +1474,7 @@ class NativeAircraftDetails(QWidget):
         self._build_api_data_sections()
         self._apply_layout()
 
-    def _add_field_section(self, title, fields):
+    def _add_field_section(self, title: str, fields: Sequence[tuple[str, ...]]) -> None:
         section_id = "broadcast_" + re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")
         section = _DetailSection(title)
         section.setProperty("detailSectionId", section_id)
@@ -1466,7 +1484,6 @@ class NativeAircraftDetails(QWidget):
         grid.setColumnStretch(1, 1)
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(4)
-        self.field_layouts[title] = grid
         field_ids = []
         section.body_layout.addLayout(grid)
         for i, (key, label, kind) in enumerate(fields):
@@ -1487,9 +1504,9 @@ class NativeAircraftDetails(QWidget):
             section.body_layout.addWidget(_label("Received level is relative to receiver full scale. Accuracy and integrity codes describe the aircraft’s broadcast.", "fieldNote"))
         self.content_layout.addWidget(section)
         self._register_section(section_id, title, section)
-        self.layout_grid_specs[section_id] = (section_id, grid, lambda values=field_ids: values, 2)
+        self.layout_grid_specs[section_id] = (section_id, grid, lambda: field_ids, 2)
 
-    def set_detail(self, detail, input_type="usb", connection_error=False):
+    def set_detail(self, detail: dict[str, Any], input_type: str = "usb", connection_error: bool = False) -> None:
         """Apply a detail endpoint response without rebuilding or scrolling the pane."""
         if not isinstance(detail, dict):
             detail = {}
@@ -1531,16 +1548,16 @@ class NativeAircraftDetails(QWidget):
                 if key not in detail and key in self.snapshot:
                     if not encounter_changed:
                         detail[key] = self.snapshot[key]
-        next_icao = detail.get("icao")
+        incoming_icao = detail.get("icao")
         previous_registration = self._planefinder_registration(self.snapshot)
         next_registration = self._planefinder_registration(detail)
-        selection_changed = next_icao != previous_icao or next_registration != previous_registration
+        selection_changed = incoming_icao != previous_icao or next_registration != previous_registration
         if selection_changed or encounter_changed:
             self._clear_planefinder_photo()
             self.photo_auto_target = None
             self.airframes_lookup_pending = False
             self.airframes_request_status = ""
-        if next_icao and next_icao != previous_icao:
+        if incoming_icao and incoming_icao != previous_icao:
             self.scroll_area.verticalScrollBar().setValue(0)
         self.snapshot = dict(detail)
         self.input_type = input_type
@@ -1562,7 +1579,7 @@ class NativeAircraftDetails(QWidget):
         else:
             self._load_photos_for_selected_aircraft()
 
-    def set_enrichment(self, response):
+    def set_enrichment(self, response: object) -> bool:
         """Apply one selected-aircraft enrichment only to the same ICAO row."""
         if not isinstance(response, dict):
             return False
@@ -1593,7 +1610,7 @@ class NativeAircraftDetails(QWidget):
         return True
 
     @staticmethod
-    def _merge_enrichment(detail, response):
+    def _merge_enrichment(detail: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
         detail = dict(detail)
         detail["airframes_enrichment_context"] = {
             "callsign": response.get("callsign"),
@@ -1603,7 +1620,9 @@ class NativeAircraftDetails(QWidget):
         detail["airframes"] = airframes if isinstance(airframes, dict) else {}
         flight = response.get("flight")
         detail["flight"] = flight if isinstance(flight, dict) else {}
-        local = response.get("local") if isinstance(response.get("local"), dict) else {}
+        local = response.get("local")
+        if not isinstance(local, dict):
+            local = {}
         detail["radio_source"] = local.get("radio_source")
         detail["radio_messages"] = local.get("messages") if isinstance(local.get("messages"), list) else []
         if isinstance(response.get("api_data"), dict):
@@ -1616,12 +1635,12 @@ class NativeAircraftDetails(QWidget):
         return detail
 
     @staticmethod
-    def _clear_airframes_enrichment(detail):
+    def _clear_airframes_enrichment(detail: dict[str, Any]) -> None:
         for key in ("airframes", "flight", "radio_source", "radio_messages",
                     "airframes_photo_registration", "airframes_enrichment_context"):
             detail.pop(key, None)
 
-    def set_flarm_track(self, track):
+    def set_flarm_track(self, track: dict[str, Any]) -> None:
         """Show one privacy-permitted local FLARM observation in this pane."""
         track = track if isinstance(track, dict) else {}
         detail = {
@@ -1642,14 +1661,14 @@ class NativeAircraftDetails(QWidget):
         self._clear_planefinder_photo()
         self.set_detail(detail, 'flarm')
 
-    def set_error(self, message="Details temporarily unavailable"):
+    def set_error(self, message: str = "Details temporarily unavailable") -> None:
         """Show a transient details-fetch failure while retaining the latest report."""
         self._clear_planefinder_photo()
         self.photo_auto_target = None
         self.error_message = str(message)
         self._render()
 
-    def mark_lost(self):
+    def mark_lost(self) -> None:
         """Retain the last snapshot and mark its source aircraft as expired."""
         self._clear_planefinder_photo()
         self.photo_auto_target = None
@@ -1658,7 +1677,7 @@ class NativeAircraftDetails(QWidget):
         self.error_message = ""
         self._render()
 
-    def clear(self):
+    def clear(self) -> None:
         self._clear_planefinder_photo()
         self.snapshot = {}
         self.pending_enrichment.clear()
@@ -1667,7 +1686,7 @@ class NativeAircraftDetails(QWidget):
         self.error_message = ""
         self._render()
 
-    def copy_summary(self):
+    def copy_summary(self) -> str:
         row = self.snapshot
         if not row or row.get("source") in ("fr24-api", "flarm", "radarcape-http", "api-data"):
             return ""
@@ -1699,7 +1718,7 @@ class NativeAircraftDetails(QWidget):
         self.message.setText("Copied local receiver summary to clipboard.")
         return summary
 
-    def _field_age(self, key):
+    def _field_age(self, key: str) -> float | None:
         stamp = (self.snapshot.get("field_times") or {}).get(key)
         if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and math.isfinite(stamp):
             return max(0, time.time() - stamp)
@@ -1708,7 +1727,7 @@ class NativeAircraftDetails(QWidget):
             return max(0, age + time.time() - self.updated_at)
         return None
 
-    def _field_note(self, key, *, provenance=True):
+    def _field_note(self, key: str, *, provenance: bool = True) -> str:
         row = self.snapshot
         age = self._field_age(key)
         if not _present(row.get(key)):
@@ -1726,11 +1745,11 @@ class NativeAircraftDetails(QWidget):
             note += " · via " + str(source)
         return note
 
-    def _choose_field(self, keys):
+    def _choose_field(self, keys: Sequence[str]) -> str:
         return next((key for key in keys if _present(self.snapshot.get(key))),
                     next((key for key in keys if self._field_age(key) is not None), keys[0]))
 
-    def _render_overview(self):
+    def _render_overview(self) -> None:
         row = self.snapshot
         altitude_key = self._choose_field(("altitude_baro", "altitude_gnss", "altitude_unspecified", "altitude"))
         altitude_source = {"altitude_baro": "Barometric", "altitude_gnss": "GNSS",
@@ -1754,7 +1773,7 @@ class NativeAircraftDetails(QWidget):
             value_label.setText(value)
             self.summary_notes[key].setText(self._field_note(key, provenance=False))
 
-    def _render(self):
+    def _render(self) -> None:
         row = self.snapshot
         local_available = bool(row) and row.get("source") not in ("fr24-api", "flarm", "radarcape-http", "api-data")
         self.copy_button.setEnabled(local_available)
@@ -1876,7 +1895,9 @@ class NativeAircraftDetails(QWidget):
         self._render_planefinder(row)
         self._update_extra(row)
         self._render_api_data(row.get("api_data"))
-        history = row.get("history") if isinstance(row.get("history"), list) else []
+        history = row.get("history")
+        if not isinstance(history, list):
+            history = []
         self.history_altitude.set_samples(history)
         self.history_speed.set_samples(history)
         api_only = row.get("source") == "api-data" or self.input_type == "api-data"
@@ -1899,15 +1920,16 @@ class NativeAircraftDetails(QWidget):
                 data = row["api_data"] if isinstance(row.get("api_data"), dict) else {}
                 for section_id, property_name in (("api_positions", "positions"), ("api_flights", "flights")):
                     records = data.get(property_name) if isinstance(data.get(property_name), list) else []
-                    if records and self._is_section_layout_visible(section_id):
-                        self.layout_sections[section_id]["widget"].toggle.setChecked(True)
+                    panel = self.layout_sections[section_id]["widget"]
+                    if records and isinstance(panel, _DetailSection) and self._is_section_layout_visible(section_id):
+                        panel.toggle.setChecked(True)
         else:
             self.selected_api_detail_identity = None
         self._apply_layout()
         if api_only and new_api_selection:
             self.scroll_area.verticalScrollBar().setValue(0)
 
-    def _update_extra(self, row):
+    def _update_extra(self, row: dict[str, Any]) -> None:
         known = set(self.rows) | IGNORED_EXTRA
         reported_keys = set(row) | set(row.get("field_times") or {}) | set(row.get("field_ages") or {})
         scalars = [(key, row.get(key)) for key in reported_keys
@@ -1962,7 +1984,7 @@ class NativeAircraftDetails(QWidget):
         self._render_airframes(row.get("airframes"), row.get("flight"), row)
         self._render_radio_reports(row.get("radio_source"), row.get("radio_messages"))
 
-    def _render_radio_reports(self, identity, messages):
+    def _render_radio_reports(self, identity: dict[str, Any] | None, messages: list[dict[str, Any]] | None) -> None:
         if not isinstance(identity, dict):
             identity = {}
         rows = [item for item in messages if isinstance(item, dict)] if isinstance(messages, list) else []
@@ -2004,7 +2026,7 @@ class NativeAircraftDetails(QWidget):
         self._set_section_caption("radio_reports", len(rows))
 
     @staticmethod
-    def _format_stamp(value):
+    def _format_stamp(value: Any) -> str:
         stamp = value
         if isinstance(value, str):
             try:
@@ -2018,7 +2040,7 @@ class NativeAircraftDetails(QWidget):
             return _age_text(max(0, time.time() - stamp))
         return ""
 
-    def _airframes_lookup_eligible(self, row=None):
+    def _airframes_lookup_eligible(self, row: dict[str, Any] | None = None) -> bool:
         row = row if isinstance(row, dict) else self.snapshot
         icao = str(row.get("icao") or "").upper()
         return bool(
@@ -2028,14 +2050,15 @@ class NativeAircraftDetails(QWidget):
             and re.fullmatch(r"[0-9A-F]{6}", icao)
         )
 
-    def _request_airframes_lookup(self):
+    def _request_airframes_lookup(self) -> None:
         if self._airframes_lookup_eligible():
             icao = str(self.snapshot.get("icao") or "").upper()
             self.set_airframes_lookup_status("Looking up aircraft identity and flight information…",
                                               pending=True, icao=icao)
             self.airframesLookupRequested.emit(icao)
 
-    def set_airframes_lookup_status(self, message="", *, pending=False, icao=None):
+    def set_airframes_lookup_status(self, message: str = "", *, pending: bool = False,
+                                    icao: str | None = None) -> None:
         current = str(self.snapshot.get("icao") or "").upper()
         if icao and str(icao).upper() != current:
             return
@@ -2046,7 +2069,8 @@ class NativeAircraftDetails(QWidget):
             self._airframes_lookup_eligible() and not self.airframes_lookup_pending
         )
 
-    def _render_airframes(self, response, flight=None, row=None):
+    def _render_airframes(self, response: dict[str, Any] | None, flight: dict[str, Any] | None = None,
+                          row: dict[str, Any] | None = None) -> None:
         if not isinstance(response, dict):
             response = {}
         row = row if isinstance(row, dict) else self.snapshot
@@ -2134,14 +2158,14 @@ class NativeAircraftDetails(QWidget):
         has_flight = any(value.text() != "Not returned" for value in self.airframes_flight_rows.values())
         self.layout_data_visibility["airframes"] = populated or has_flight or lookup_eligible
 
-    def _render_planefinder(self, row):
+    def _render_planefinder(self, row: dict[str, Any]) -> None:
         metadata = row.get("planefinder")
         planefinder_available = (isinstance(metadata, dict)
                                  and row.get("source") not in ("fr24-api", "flarm", "radarcape-http") and not self.lost
                                  and self._planefinder_metadata_is_fresh(metadata))
-        if not planefinder_available:
-            for value in self.planefinder_rows.values():
-                value.setText("Not reported")
+        if not isinstance(metadata, dict) or not planefinder_available:
+            for display_label in self.planefinder_rows.values():
+                display_label.setText("Not reported")
             registration = ""
             self.planefinder_note.clear()
             self.planefinder_page_button.setVisible(bool(self._airframes_photo_registration(row)))
@@ -2193,7 +2217,7 @@ class NativeAircraftDetails(QWidget):
         )
 
     @staticmethod
-    def _planefinder_registration(row):
+    def _planefinder_registration(row: dict[str, Any]) -> str:
         metadata = row.get("planefinder") if isinstance(row, dict) else None
         if not isinstance(metadata, dict):
             return ""
@@ -2204,7 +2228,7 @@ class NativeAircraftDetails(QWidget):
         return registration if re.fullmatch(r"[A-Z0-9-]{1,16}", registration) else ""
 
     @staticmethod
-    def _planefinder_metadata_is_fresh(metadata):
+    def _planefinder_metadata_is_fresh(metadata: dict[str, Any]) -> bool:
         now = time.time()
         expires_at = metadata.get("expires_at")
         if isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool):
@@ -2213,7 +2237,7 @@ class NativeAircraftDetails(QWidget):
         return (isinstance(received_at, (int, float)) and not isinstance(received_at, bool)
                 and math.isfinite(received_at) and 0 <= now - received_at <= 6 * 60 * 60)
 
-    def _photo_lookup_provider(self):
+    def _photo_lookup_provider(self) -> str | None:
         metadata = self.snapshot.get("planefinder")
         if (isinstance(metadata, dict) and self._planefinder_metadata_is_fresh(metadata)
                 and self._planefinder_registration(self.snapshot)):
@@ -2221,7 +2245,7 @@ class NativeAircraftDetails(QWidget):
         return "airframes" if self._airframes_photo_registration(self.snapshot) else None
 
     @staticmethod
-    def _airframes_photo_registration(row):
+    def _airframes_photo_registration(row: dict[str, Any]) -> str:
         response = row.get("airframes") if isinstance(row, dict) else None
         if not isinstance(response, dict) or response.get("state") != "ready":
             return ""
@@ -2234,7 +2258,7 @@ class NativeAircraftDetails(QWidget):
         registration = registration.strip().upper()
         return registration if re.fullmatch(r"[A-Z0-9][A-Z0-9-]{0,15}", registration) else ""
 
-    def _photo_lookup_eligible(self, provider=None):
+    def _photo_lookup_eligible(self, provider: str | None = None) -> tuple[str, str] | None:
         if (self.lost or self.connection_error or self.input_type in ("iq-file", "practice")
                 or self.snapshot.get("source") in ("fr24-api", "flarm", "practice", "radarcape-http", "api-data")):
             return None
@@ -2251,7 +2275,7 @@ class NativeAircraftDetails(QWidget):
                 return None
         return icao, registration
 
-    def _load_photos_for_selected_aircraft(self):
+    def _load_photos_for_selected_aircraft(self) -> None:
         provider = self._photo_lookup_provider()
         target = self._photo_lookup_eligible(provider) if provider else None
         if target is None or (target == self.photo_auto_target and provider == self.photo_auto_provider):
@@ -2260,9 +2284,11 @@ class NativeAircraftDetails(QWidget):
         self.photo_auto_provider = provider
         self._request_planefinder_photo()
 
-    def _request_planefinder_photo(self):
+    def _request_planefinder_photo(self) -> None:
         provider = self.photo_request_provider if self.photo_request_target else self._photo_lookup_provider()
-        target = self._photo_lookup_eligible(provider) if provider else None
+        if not provider:
+            return
+        target = self._photo_lookup_eligible(provider)
         if target is None:
             return
         icao, registration = target
@@ -2281,11 +2307,13 @@ class NativeAircraftDetails(QWidget):
         else:
             self.photoProviderRequested.emit(icao, registration, provider, self.photo_request_sequence)
 
-    def setPlaneFinderPhotoResult(self, icao, registration, request_sequence, result=None, error=""):
+    def setPlaneFinderPhotoResult(self, icao: str, registration: str, request_sequence: int,
+                                  result: dict[str, Any] | None = None, error: str = "") -> None:
         """Apply an explicitly requested photo lookup to its original selection only."""
         self.setPhotoResult(icao, registration, request_sequence, result, error, "planefinder")
 
-    def setPhotoResult(self, icao, registration, request_sequence, result=None, error="", provider="planefinder"):
+    def setPhotoResult(self, icao: str, registration: str, request_sequence: int,
+                       result: dict[str, Any] | None = None, error: str = "", provider: str = "planefinder") -> None:
         target = (str(icao or ""), str(registration or "").strip().upper())
         if (request_sequence != self.photo_request_sequence or target != self.photo_request_target
                 or provider != self.photo_request_provider
@@ -2317,7 +2345,7 @@ class NativeAircraftDetails(QWidget):
         )
         self.planefinder_photo_button.setVisible(added == 0)
 
-    def _add_planefinder_photo(self, photo):
+    def _add_planefinder_photo(self, photo: dict[str, Any]) -> bool:
         if not isinstance(photo, dict):
             return False
         data_url = photo.get("image_data_url")
@@ -2375,21 +2403,21 @@ class NativeAircraftDetails(QWidget):
         return True
 
     @staticmethod
-    def _safe_text(value, limit):
+    def _safe_text(value: Any, limit: int) -> str:
         return " ".join(str(value).split())[:limit]
 
     @staticmethod
-    def _https_url(value):
+    def _https_url(value: Any) -> str:
         return value if isinstance(value, str) and value.startswith("https://") and len(value) <= 2048 else ""
 
-    def _clear_planefinder_gallery(self):
+    def _clear_planefinder_gallery(self) -> None:
         while self.planefinder_photo_layout.count():
             item = self.planefinder_photo_layout.takeAt(0)
             widget = item.widget() if item is not None else None
             if widget:
                 widget.deleteLater()
 
-    def _open_planefinder_page(self):
+    def _open_planefinder_page(self) -> None:
         if self.lost or self.snapshot.get("source") in ("fr24-api", "flarm", "radarcape-http"):
             return
         registration = (self._planefinder_registration(self.snapshot)
@@ -2397,7 +2425,7 @@ class NativeAircraftDetails(QWidget):
         if registration:
             QDesktopServices.openUrl(QUrl(f"https://planefinder.net/data/aircraft/{registration}"))
 
-    def _clear_planefinder_photo(self):
+    def _clear_planefinder_photo(self) -> None:
         self.photo_request_sequence += 1
         self.photo_request_target = None
         self.photo_display_target = None
@@ -2410,7 +2438,7 @@ class NativeAircraftDetails(QWidget):
         if hasattr(self, "planefinder_photo_layout"):
             self._clear_planefinder_gallery()
 
-    def _refresh_ages(self):
+    def _refresh_ages(self) -> None:
         if self.snapshot:
             # Text updates preserve selection, disclosure state, focus and scroll.
             self._render()

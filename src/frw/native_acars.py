@@ -2,21 +2,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QTextOption
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QPlainTextEdit,
-    QScrollArea,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
+    QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 
@@ -27,7 +19,7 @@ _SEARCH_KEY = 'workspace/acars/search'
 _HIDE_TESTS_KEY = 'workspace/acars/hideLinkTests'
 
 
-def _utc_time(value):
+def _utc_time(value: Any) -> str:
     try:
         if isinstance(value, bool):
             return ''
@@ -39,7 +31,7 @@ def _utc_time(value):
         return ''
 
 
-def _utc_date_time(value):
+def _utc_date_time(value: Any) -> str:
     try:
         if isinstance(value, bool):
             return ''
@@ -51,18 +43,21 @@ def _utc_date_time(value):
         return ''
 
 
-def _receive_timestamp(row):
-    return row.get('received_at') if row.get('received_at') is not None else row.get('timestamp')
+def _receive_timestamp(row: dict[str, Any]) -> float | None:
+    stamp = row.get('received_at') if row.get('received_at') is not None else row.get('timestamp')
+    if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not 0 <= stamp <= 253402300799:
+        return None
+    return float(stamp)
 
 
-def _valid_icao(value):
+def _valid_icao(value: Any) -> str:
     if not isinstance(value, str):
         return ''
     value = value.strip().upper()
     return value if len(value) == 6 and all(char in '0123456789ABCDEF' for char in value) else ''
 
 
-def _identity(row):
+def _identity(row: dict[str, Any]) -> str:
     identity = []
     for key in ('flight_number', 'callsign', 'registration', 'icao'):
         value = row.get(key)
@@ -76,14 +71,14 @@ def _identity(row):
 class _MessageCard(QFrame):
     """A reusable message card whose labels always render untrusted text plainly."""
 
-    def __init__(self, panel):
+    def __init__(self, panel: AcarsFeedPanel) -> None:
         super().__init__(panel.cards_widget)
         self.setObjectName('acarsMessageCard')
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._panel = panel
-        self._row = None
+        self._row: dict[str, Any] | None = None
         self._identity = QLabel()
         self._identity.setObjectName('acarsMessageIdentity')
         self._identity.setWordWrap(True)
@@ -143,7 +138,7 @@ class _MessageCard(QFrame):
         layout.addWidget(self._text)
         layout.addWidget(self._inspect, 0, Qt.AlignmentFlag.AlignLeft)
 
-    def update_message(self, row):
+    def update_message(self, row: dict[str, Any]) -> None:
         if self._row == row:
             return
         self._row = row
@@ -187,11 +182,11 @@ class _MessageCard(QFrame):
             self._inspect.setAccessibleName(f'Inspect aircraft {self._icao} from this message')
 
     @staticmethod
-    def _set_plain(label, text):
+    def _set_plain(label: QLabel, text: str) -> None:
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setText(str(text))
 
-    def _update_text_height(self, *_args):
+    def _update_text_height(self, *_args: object) -> None:
         block = self._text.document().begin()
         lines = 0
         while block.isValid():
@@ -201,7 +196,7 @@ class _MessageCard(QFrame):
         height = lines * line_height + self._text.frameWidth() * 2 + 12
         self._text.setFixedHeight(max(34, height))
 
-    def _inspect_aircraft(self):
+    def _inspect_aircraft(self) -> None:
         if self._icao:
             self._panel.aircraftSelected.emit(self._icao)
 
@@ -212,18 +207,18 @@ class AcarsFeedPanel(QWidget):
     feedRequested = Signal()
     aircraftSelected = Signal(str)
 
-    def __init__(self, parent=None, *, settings=None):
+    def __init__(self, parent: QWidget | None = None, *, settings: QSettings | None = None) -> None:
         super().__init__(parent)
         self._settings = settings
-        self._messages = []
+        self._messages: list[dict[str, Any]] = []
         self._available = False
-        self._source_status = []
+        self._source_status: list[dict[str, Any]] = []
         self._error = ''
         self._reported_total = 0
-        self._cards = {}
+        self._cards: dict[str, _MessageCard] = {}
         clear_through = self._setting_value(_CLEAR_THROUGH_KEY, 0.0, (int, float))
-        self._clear_through = 0.0 if isinstance(clear_through, bool) else clear_through
-        self._clear_at_ids = set(self._setting_value(_CLEAR_AT_IDS_KEY, [], list))
+        self._clear_through = _receive_timestamp({'timestamp': clear_through}) or 0.0
+        self._clear_at_ids = {item for item in self._setting_value(_CLEAR_AT_IDS_KEY, [], list) if isinstance(item, str)}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
@@ -292,7 +287,7 @@ class AcarsFeedPanel(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._render()
 
-    def _setting_value(self, key, default, expected_type):
+    def _setting_value(self, key: str, default: object, expected_type: type[object] | tuple[type[object], ...]) -> Any:
         if self._settings is None:
             return default
         value = self._settings.value(key, default)
@@ -300,11 +295,11 @@ class AcarsFeedPanel(QWidget):
             return value.strip().casefold() in {'1', 'true', 'yes', 'on'}
         return value if isinstance(value, expected_type) else default
 
-    def _save_setting(self, key, value):
+    def _save_setting(self, key: str, value: Any) -> None:
         if self._settings is not None:
             self._settings.setValue(key, value)
 
-    def set_feed(self, feed: dict):
+    def set_feed(self, feed: dict[str, Any]) -> None:
         """Replace the bounded, newest-first snapshot returned by the local API."""
         if not isinstance(feed, dict):
             self.set_error('The message response has an invalid format.')
@@ -322,17 +317,15 @@ class AcarsFeedPanel(QWidget):
         self._reported_total = max(0, total) if isinstance(total, int) and not isinstance(total, bool) else len(rows)
         self._render()
 
-    def set_error(self, message: str):
+    def set_error(self, message: str) -> None:
         """Show a safe request failure while retaining the last displayed snapshot."""
         self._error = str(message or 'Message status is unavailable.')[:300]
         self._render()
 
-    def clear_feed(self):
+    def clear_feed(self) -> None:
         """Advance the local feed cursor without altering decoder history."""
-        stamped = [(float(_receive_timestamp(row)), self._message_id(row))
-                   for row in self._messages
-                   if isinstance(_receive_timestamp(row), (int, float))
-                   and not isinstance(_receive_timestamp(row), bool)]
+        stamped = [(stamp, self._message_id(row)) for row in self._messages
+                   if (stamp := _receive_timestamp(row)) is not None]
         if stamped:
             newest = max(timestamp for timestamp, _message_id in stamped)
             if newest > self._clear_through:
@@ -349,11 +342,11 @@ class AcarsFeedPanel(QWidget):
         self._render()
 
     @staticmethod
-    def _message_id(row):
+    def _message_id(row: dict[str, Any]) -> str:
         value = row.get('id')
         return value.strip() if isinstance(value, str) else ''
 
-    def _is_dismissed(self, row):
+    def _is_dismissed(self, row: dict[str, Any]) -> bool:
         message_id = self._message_id(row)
         timestamp = _receive_timestamp(row)
         if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
@@ -361,15 +354,15 @@ class AcarsFeedPanel(QWidget):
         return timestamp < self._clear_through or (
             timestamp == self._clear_through and message_id in self._clear_at_ids)
 
-    def _search_changed(self, text):
+    def _search_changed(self, text: str) -> None:
         self._save_setting(_SEARCH_KEY, text)
         self._render()
 
-    def _hide_tests_changed(self, checked):
+    def _hide_tests_changed(self, checked: bool) -> None:
         self._save_setting(_HIDE_TESTS_KEY, checked)
         self._render()
 
-    def _render(self, *_args):
+    def _render(self, *_args: object) -> None:
         scrollbar = self.scroll_area.verticalScrollBar()
         scroll_value = scrollbar.value() if hasattr(self, 'scroll') else 0
         focused = self.focusWidget()

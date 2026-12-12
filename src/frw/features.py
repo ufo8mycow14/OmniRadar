@@ -38,24 +38,25 @@ FEATURE_DEFAULT: dict[str, Any] = {
                  'webhook_enabled': False, 'webhook_kind': 'ntfy'},
 }
 
-def text(value, limit=128):
+def text(value: object, limit: int = 128) -> str:
     if not isinstance(value, str) or len(value) > limit or any(ord(c) < 32 for c in value):
         raise ConfigError('Enter plain text with at most ' + str(limit) + ' characters.')
     return value.strip()
 
-def number(value, low, high, name, *, optional=False, integer=False):
+def number(value: object, low: float, high: float, name: str, *, optional: bool = False,
+           integer: bool = False) -> float | None:
     if optional and value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
         raise ConfigError(f'{name}: enter a number from {low} to {high}.')
     if integer and int(value) != value:
         raise ConfigError(name + ' must be a whole number.')
     return int(value) if integer else value
 
-def tokens(value):
+def tokens(value: str) -> list[str]:
     return [v.strip().upper() for v in value.split(',') if v.strip()]
 
-def validate_filter(value):
+def validate_filter(value: object) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) - set(FILTER_DEFAULT):
         raise ConfigError('Invalid filter fields.')
     c = {**FILTER_DEFAULT, **value}
@@ -70,7 +71,7 @@ def validate_filter(value):
         if c[prefix+'_min'] is not None and c[prefix+'_max'] is not None and c[prefix+'_min'] > c[prefix+'_max']:
             raise ConfigError(prefix + ': minimum must not exceed maximum.')
     c['distance_max'] = number(c['distance_max'], 0, 21600, 'Distance NM', optional=True)
-    if c['source'] not in ALL_FILTER_SOURCES:
+    if not isinstance(c['source'], str) or c['source'] not in ALL_FILTER_SOURCES:
         raise ConfigError('Choose a supported data source.')
     if c['state'] not in ('any', 'airborne', 'ground'):
         raise ConfigError('Choose a flight state.')
@@ -80,21 +81,26 @@ def validate_filter(value):
             raise ConfigError(key + ' must be true or false.')
     return c
 
-def has_conditions(c):
-    return any(c.get(k) != v for k, v in FILTER_DEFAULT.items())
+def has_conditions(criteria: dict[str, Any]) -> bool:
+    return any(criteria.get(key) != value for key, value in FILTER_DEFAULT.items())
 
-def matches(row, criteria, station=None):
+def matches(row: dict[str, Any], criteria: dict[str, Any],
+            station: tuple[float | None, float | None] | None = None) -> bool:
     """AND across fields, OR within code lists. Unknown values never match ranges."""
     for key, field in [('callsigns', 'callsign'), ('icaos', 'icao'), ('squawks', 'squawk')]:
         patterns = tokens(criteria.get(key, ''))
-        value = str(row.get(field, '')).strip().upper()
-        if patterns and not any(fnmatch.fnmatchcase(value, p) for p in patterns):
+        code = str(row.get(field, '')).strip().upper()
+        if patterns and not any(fnmatch.fnmatchcase(code, pattern) for pattern in patterns):
             return False
     for name, key in [('altitude', 'altitude'), ('speed', 'groundspeed')]:
         value = row.get(key)
-        for suffix, compare in [('min', lambda a, b: a >= b), ('max', lambda a, b: a <= b)]:
-            bound = criteria.get(name+'_'+suffix)
-            if bound is not None and (not isinstance(value, (int, float)) or not math.isfinite(value) or not compare(value, bound)):
+        minimum, maximum = criteria.get(name+'_min'), criteria.get(name+'_max')
+        if minimum is not None or maximum is not None:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return False
+            if isinstance(value, float) and not math.isfinite(value):
+                return False
+            if minimum is not None and value < minimum or maximum is not None and value > maximum:
                 return False
     if criteria.get('positioned') and (row.get('latitude') is None or row.get('longitude') is None):
         return False
@@ -125,7 +131,7 @@ def matches(row, criteria, station=None):
         return False
     return True
 
-def validate_features(value):
+def validate_features(value: object) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) - set(FEATURE_DEFAULT):
         raise ConfigError('Invalid feature preferences.')
     c = copy.deepcopy(FEATURE_DEFAULT)
@@ -138,14 +144,17 @@ def validate_features(value):
     for key, lo, hi in [('retention_days', 1, 3650), ('storage_mb', 8, 4096), ('sample_seconds', 5, 300), ('log_max_mb', 1, 1024), ('log_days', 1, 365)]:
         c[key] = number(c[key], lo, hi, key, integer=True)
     for key in ('quiet_start', 'quiet_end'):
-        if c[key] and not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', c[key]):
+        if not isinstance(c[key], str) or c[key] and not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', c[key]):
             raise ConfigError('Quiet hours use HH:MM in local time, or leave both empty.')
     if bool(c['quiet_start']) != bool(c['quiet_end']):
         raise ConfigError('Set both quiet-hour times or leave both empty.')
     for key, limit in [('presets', 20), ('rules', 50), ('airports', 100)]:
         if not isinstance(c[key], list) or len(c[key]) > limit:
             raise ConfigError(f'{key}: maximum {limit} entries.')
-    c['presets'] = [{'name': text(p['name'], 60), 'filter': validate_filter(p['filter'])} for p in c['presets']]
+    if any(not isinstance(preset, dict) or set(preset) != {'name', 'filter'} for preset in c['presets']):
+        raise ConfigError('Invalid saved filter preset.')
+    c['presets'] = [{'name': text(preset['name'], 60), 'filter': validate_filter(preset['filter'])}
+                    for preset in c['presets']]
     ids = set()
     for rule in c['rules']:
         allowed = {'id', 'name', 'enabled', 'filter', 'channels', 'cooldown_seconds', 'include_playback'}
@@ -165,7 +174,8 @@ def validate_features(value):
             raise ConfigError('An alert needs at least one matching condition.')
         if type(rule['enabled']) is not bool or type(rule['include_playback']) is not bool:
             raise ConfigError('Invalid rule switch.')
-        if not isinstance(rule['channels'], list) or not rule['channels'] or any(v not in CHANNELS for v in rule['channels']):
+        if (not isinstance(rule['channels'], list) or not rule['channels']
+                or any(not isinstance(channel, str) or channel not in CHANNELS for channel in rule['channels'])):
             raise ConfigError('Choose alert channels.')
         rule['cooldown_seconds'] = number(rule['cooldown_seconds'], 30, 86400, 'Cooldown seconds', integer=True)
     for airport in c['airports']:
@@ -197,7 +207,7 @@ def validate_features(value):
             raise ConfigError('Enter one sender and one recipient email address.')
     return c
 
-def validate_endpoint(value):
+def validate_endpoint(value: object) -> str:
     value = text(value, 2048)
     url = urlsplit(value)
     if url.scheme != 'https' or not url.hostname or url.username or url.password or url.fragment:
@@ -205,20 +215,26 @@ def validate_endpoint(value):
     return value
 
 class FeatureSettings:
-    def __init__(self, directory):
+    def __init__(self, directory: Path | str) -> None:
         self.directory = Path(directory)
         self.path = self.directory / 'features.json'
         self.secret_path = self.directory / ('alert-secrets.dpapi' if os.name == 'nt' else 'alert-secrets')
         self.value = validate_features(json.loads(self.path.read_text('utf-8')) if self.path.exists() else {})
 
-    def secrets(self):
+    def secrets(self) -> dict[str, str]:
         if not self.secret_path.exists():
             return {}
         raw = self.secret_path.read_bytes()
-        return json.loads((protect(raw, True) if os.name == 'nt' else raw).decode('utf-8'))
+        try:
+            saved = json.loads((protect(raw, True) if os.name == 'nt' else raw).decode('utf-8'))
+        except (ValueError, RecursionError, OSError) as error:
+            raise ConfigError('The stored alert credentials could not be read.') from error
+        if not isinstance(saved, dict) or not all(isinstance(entry, str) for entry in saved.values()):
+            raise ConfigError('The stored alert credentials are invalid.')
+        return saved
 
     @staticmethod
-    def _write(path, payload):
+    def _write(path: Path, payload: bytes) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix('.tmp')
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -226,7 +242,7 @@ class FeatureSettings:
             stream.write(payload)
         os.replace(temporary, path)
 
-    def save(self, value, secret_changes=None):
+    def save(self, value: dict[str, Any], secret_changes: dict[str, str] | None = None) -> None:
         value = validate_features(value)
         secrets = self.secrets()
         if secret_changes is not None:
@@ -250,6 +266,6 @@ class FeatureSettings:
         self._write(self.path, json.dumps(value, indent=2).encode('utf-8'))
         self.value = value
 
-    def public(self):
+    def public(self) -> dict[str, Any]:
         secrets = self.secrets()
         return {'settings': copy.deepcopy(self.value), 'stored_secrets': {k: bool(secrets.get(k)) for k in ('smtp_password', 'webhook_url', 'webhook_token')}}

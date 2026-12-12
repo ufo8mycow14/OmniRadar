@@ -3,33 +3,25 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Any, Sequence
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import (
-    QComboBox,
-    QDialog,
-    QDialogButtonBox,
-    QHBoxLayout,
-    QLabel,
-    QInputDialog,
-    QMessageBox,
-    QPushButton,
-    QTreeWidget,
-    QTreeWidgetItem,
-    QVBoxLayout,
+    QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QInputDialog, QLabel, QMessageBox, QPushButton,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 SETTING_KEY = "aircraftDetails/layout"
 LAYOUT_VERSION = 1
 
 
-def _clean_id(value):
+def _clean_id(value: object) -> str:
     if not isinstance(value, str):
         return ""
     return value.strip()[:120]
 
 
-def _catalog_sections(catalog):
+def _catalog_sections(catalog: Sequence[dict[str, Any]] | None) -> list[dict[str, Any]]:
     sections = []
     for source in catalog or []:
         if not isinstance(source, dict):
@@ -48,7 +40,7 @@ def _catalog_sections(catalog):
     return sections
 
 
-def default_layout(catalog=None):
+def default_layout(catalog: Sequence[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Create a useful layout from the full available detail field catalog."""
     sections = {}
     for section_index, section in enumerate(_catalog_sections(catalog)):
@@ -71,7 +63,7 @@ def default_layout(catalog=None):
     }
 
 
-def normalize_layout(layout, catalog=None):
+def normalize_layout(layout: object, catalog: Sequence[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Validate saved settings while preserving old and newly discovered fields."""
     result = default_layout(catalog)
     source = layout if isinstance(layout, dict) else {}
@@ -178,7 +170,7 @@ def normalize_layout(layout, catalog=None):
     return result
 
 
-def load_layout(settings=None, catalog=None):
+def load_layout(settings: QSettings | None = None, catalog: Sequence[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Load from the UI settings store provided by the desktop shell."""
     if settings is None:
         return default_layout(catalog)
@@ -190,7 +182,7 @@ def load_layout(settings=None, catalog=None):
     return normalize_layout(saved, catalog)
 
 
-def save_layout(layout, settings=None):
+def save_layout(layout: dict[str, Any], settings: QSettings | None = None) -> dict[str, Any]:
     """Write normalized layout JSON to the desktop's existing UI settings store."""
     normalized = normalize_layout(layout)
     if settings is not None:
@@ -205,7 +197,8 @@ def save_layout(layout, settings=None):
 class AircraftDetailLayoutDialog(QDialog):
     """Keyboard accessible editor for section and field presentation."""
 
-    def __init__(self, catalog, layout, parent=None):
+    def __init__(self, catalog: Sequence[dict[str, Any]] | None, layout: dict[str, Any],
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Customise aircraft details")
         self.setAccessibleName("Customise aircraft detail layout")
@@ -216,7 +209,7 @@ class AircraftDetailLayoutDialog(QDialog):
         self._build()
         self._populate(normalize_layout(layout, catalog))
 
-    def _build(self):
+    def _build(self) -> None:
         outer = QVBoxLayout(self)
         intro = QLabel("Choose what appears, rename headings and fields, and arrange their order.")
         intro.setWordWrap(True)
@@ -290,7 +283,7 @@ class AircraftDetailLayoutDialog(QDialog):
         outer.addWidget(self.button_box)
 
     @staticmethod
-    def _set_editable(item, column, enabled):
+    def _set_editable(item: QTreeWidgetItem, column: int, enabled: bool) -> None:
         flags = item.flags()
         if enabled:
             flags |= Qt.ItemFlag.ItemIsEditable
@@ -298,7 +291,7 @@ class AircraftDetailLayoutDialog(QDialog):
             flags &= ~Qt.ItemFlag.ItemIsEditable
         item.setFlags(flags)
 
-    def _populate(self, layout):
+    def _populate(self, layout: dict[str, Any]) -> None:
         self.tree.clear()
         self._draft = normalize_layout(layout, self._catalog)
         density_index = self.density.findData(layout.get("density", "comfortable"))
@@ -344,7 +337,7 @@ class AircraftDetailLayoutDialog(QDialog):
                 item.addChild(child)
             item.setExpanded(True)
 
-    def _add_group_item(self, group_id, group):
+    def _add_group_item(self, group_id: str, group: dict[str, Any]) -> None:
         item = QTreeWidgetItem(["", group.get("title", "Custom group"), ""])
         item.setData(0, Qt.ItemDataRole.UserRole, ("custom_group", group_id))
         item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -370,7 +363,7 @@ class AircraftDetailLayoutDialog(QDialog):
             item.addChild(child)
         item.setExpanded(True)
 
-    def _add_custom_group(self):
+    def _add_custom_group(self) -> None:
         title, accepted = QInputDialog.getText(self, "Add custom group", "Group name")
         title = title.strip()
         if not accepted or not title:
@@ -389,7 +382,7 @@ class AircraftDetailLayoutDialog(QDialog):
         }
         self._populate(self._draft)
 
-    def _add_field_to_group(self):
+    def _add_field_to_group(self) -> None:
         selected = self.tree.currentItem()
         role = selected.data(0, Qt.ItemDataRole.UserRole) if selected else None
         self._draft = self.layout_config()
@@ -438,7 +431,7 @@ class AircraftDetailLayoutDialog(QDialog):
         })
         self._populate(self._draft)
 
-    def _remove_custom_item(self):
+    def _remove_custom_item(self) -> None:
         selected = self.tree.currentItem()
         role = selected.data(0, Qt.ItemDataRole.UserRole) if selected else None
         self._draft = self.layout_config()
@@ -457,15 +450,15 @@ class AircraftDetailLayoutDialog(QDialog):
             return
         self._populate(self._draft)
 
-    def _field_source_label(self, section_id, field_id):
+    def _field_source_label(self, section_id: str, field_id: str) -> str:
         for section in self._catalog:
             if section["id"] == section_id:
                 for field in section["fields"]:
                     if field["id"] == field_id:
-                        return field["label"]
+                        return str(field["label"])
         return field_id
 
-    def _move(self, direction):
+    def _move(self, direction: int) -> None:
         item = self.tree.currentItem()
         if item is None:
             return
@@ -484,10 +477,10 @@ class AircraftDetailLayoutDialog(QDialog):
         self.tree.setCurrentItem(item)
         self.tree.setFocus()
 
-    def _reset(self):
+    def _reset(self) -> None:
         self._populate(default_layout(self._catalog))
 
-    def layout_config(self):
+    def layout_config(self) -> dict[str, Any]:
         """Return the draft; callers persist it only after the dialog is accepted."""
         sections = {}
         custom_groups = {}

@@ -30,6 +30,13 @@ def evaluate(a, b, now=NOW):
 
 
 class ConflictTests(unittest.TestCase):
+    def test_unrepresentable_values_do_not_block_the_rest_of_the_map(self):
+        invalid = plane('AAAAAA', 10, 20, speed=10 ** 400)
+        valid = plane('BBBBBB', 10, 20)
+        result = evaluate_conflicts([invalid, valid], NOW)
+        self.assertEqual((result['assessed'], result['unassessed']), (1, 1))
+        self.assertEqual(evaluate_conflicts([valid], 10 ** 400)['unassessed'], 1)
+
     def test_position_alignment_transports_track_across_the_pole(self):
         row = plane('AAAAAA', 89.999, 0, altitude=15000, speed=360, track=0, age=5)
         aligned = _prepare('AAAAAA', row, NOW)

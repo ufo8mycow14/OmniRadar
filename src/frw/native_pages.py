@@ -12,16 +12,15 @@ import math
 import os
 import re
 from pathlib import Path
+from typing import Any, Callable, Iterable, Sequence
 from urllib.parse import parse_qs, urlsplit
 
-from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
-from PySide6.QtGui import QDesktopServices, QFontDatabase, QStandardItemModel
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QFontDatabase, QStandardItemModel
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem,
-    QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,
+    QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .config import DEFAULT, SERIAL_BAUD_RATES, validate
@@ -117,42 +116,43 @@ class NativePages(QWidget):
     receiversRequested = Signal()
     apiDataRequested = Signal()
 
-    def __init__(self, invoke, parent=None, *, bounds=None):
+    def __init__(self, invoke: Callable[..., None], parent: QWidget | None = None, *,
+                 bounds: Callable[[], Iterable[float]] | None = None) -> None:
         super().__init__(parent)
         self.invoke = invoke
         self.config = copy.deepcopy(DEFAULT)
         self.key_storage = key_storage_description()
         self.has_key = False
-        self.fields = {}
+        self.fields: dict[str, Any] = {}
         self.pages: dict[str, QWidget] = {}
-        self._rows = {}
-        self._dirty = set()
+        self._rows: dict[str, tuple[QFormLayout, QWidget]] = {}
+        self._dirty: set[str] = set()
         self._populating = False
         self._running = False
         self._signup_running = False
         self._signup_open = False
         self._signup_pending = False
         self._logs_pending = False
-        self._busy_buttons = set()
+        self._busy_buttons: set[QPushButton] = set()
         self._settings_requests = 0
         self._settings_generation = 0
-        self._protected_buttons = []
-        self._import_preview = None
-        self._last_logs = None
-        self._log_entries = []
-        self._last_signup_text = None
-        self._last_monitor = None
-        self._current_sample = None
-        self._baseline_rate = None
+        self._protected_buttons: list[QPushButton] = []
+        self._import_preview: str | None = None
+        self._last_logs: str | None = None
+        self._log_entries: list[dict[str, Any]] = []
+        self._last_signup_text: str | None = None
+        self._last_monitor: str | None = None
+        self._current_sample: str | None = None
+        self._baseline_rate: tuple[object, float] | None = None
         self._planefinder_pending = False
         self._planefinder_dirty = False
-        self._planefinder_config = {}
+        self._planefinder_config: dict[str, Any] = {}
         self._planefinder_registering = False
         self._flarm_pending = False
-        self._flarm_settings = {}
+        self._flarm_settings: dict[str, Any] = {}
         self._flarm_dirty = False
-        self._sample_rate = None
-        self._gain_options = None
+        self._sample_rate: tuple[object, float] | None = None
+        self._gain_options: tuple[object, tuple[Any, ...]] | None = None
         self._closed = False
 
         layout = QVBoxLayout(self)
@@ -189,7 +189,7 @@ class NativePages(QWidget):
         self._timer.timeout.connect(self._poll_auxiliary)
         self._timer.start()
 
-    def _page(self, name, title, *, provider=False):
+    def _page(self, name: str, title: str, *, provider: bool = False) -> QVBoxLayout:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -202,7 +202,7 @@ class NativePages(QWidget):
         (self.aviation if provider else self.tabs).addTab(scroll, title)
         return layout
 
-    def _build_networks(self):
+    def _build_networks(self) -> None:
         self.network_layouts = {}
         for name, title, setup in (
                 ('flightaware', 'FlightAware', 'Install PiAware separately. Choose receiver type “other” and connect it to the host and port below.'),
@@ -219,14 +219,14 @@ class NativePages(QWidget):
         page.addStretch(1)
 
     @staticmethod
-    def _help(text):
+    def _help(text: str) -> QLabel:
         label = QLabel(text)
         label.setWordWrap(True)
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setObjectName('helpText')
         return label
 
-    def _button(self, text, callback, *, protected=False):
+    def _button(self, text: str, callback: Callable[..., object], *, protected: bool = False) -> QPushButton:
         button = QPushButton(text)
         button.clicked.connect(lambda checked=False: callback(button))
         if protected:
@@ -234,7 +234,7 @@ class NativePages(QWidget):
         return button
 
     @staticmethod
-    def _buttons(*widgets):
+    def _buttons(*widgets: QWidget) -> QHBoxLayout:
         row = QHBoxLayout()
         has_editor = False
         for widget in widgets:
@@ -245,7 +245,7 @@ class NativePages(QWidget):
             row.addStretch(1)
         return row
 
-    def _field_group(self, title, group):
+    def _field_group(self, title: str, group: str) -> QGroupBox:
         box = QGroupBox(title)
         form = QFormLayout(box)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
@@ -307,7 +307,7 @@ class NativePages(QWidget):
             self._rows[key] = (form, wrapper)
         return box
 
-    def _build_receiver(self):
+    def _build_receiver(self) -> None:
         page = self._page('receiver', 'Receiver')
         self.receiver_state = self._help('Receiver stopped')
         page.addWidget(self.receiver_state)
@@ -372,7 +372,7 @@ class NativePages(QWidget):
         page.addStretch(1)
         self._build_flarm_receiver(self._page('flarm', 'FLARM'))
 
-    def _build_flarm_receiver(self, page):
+    def _build_flarm_receiver(self, page: QVBoxLayout) -> None:
         receiver = QGroupBox('Optional FLARM decoder')
         layout = QVBoxLayout(receiver)
         layout.addWidget(self._help(
@@ -407,11 +407,11 @@ class NativePages(QWidget):
         layout.addWidget(self.flarm_status)
         page.addWidget(receiver)
 
-    def _flarm_selection_changed(self, *_):
+    def _flarm_selection_changed(self, *_: object) -> None:
         self._flarm_dirty = True
         self._sync_flarm_buttons()
 
-    def _sync_flarm_buttons(self):
+    def _sync_flarm_buttons(self) -> None:
         if not hasattr(self, 'flarm_save_button'):
             return
         serial = self.flarm_device.currentData()
@@ -428,7 +428,7 @@ class NativePages(QWidget):
             and self.flarm_scan_button not in self._busy_buttons
         )
 
-    def _primary_usb_index(self):
+    def _primary_usb_index(self) -> str | None:
         if self.fields['receiver'].currentData() != 'usb':
             return None
         try:
@@ -437,7 +437,7 @@ class NativePages(QWidget):
             return None
 
     @staticmethod
-    def _flarm_device_serial(device):
+    def _flarm_device_serial(device: dict[str, Any]) -> str | None:
         serial = str(device.get('serial') or '').strip()
         if serial:
             return serial
@@ -445,10 +445,10 @@ class NativePages(QWidget):
         return (match.group(1).strip() if match else '') or None
 
     @staticmethod
-    def _flarm_device_key(device):
+    def _flarm_device_key(device: dict[str, Any]) -> str:
         return str(device.get('device_key') or '').strip()
 
-    def _scan_flarm_devices(self, button):
+    def _scan_flarm_devices(self, button: QPushButton) -> None:
         if self._flarm_settings.get('supported') is not True:
             self._notify(self._flarm_settings.get('support_message') or 'Secondary FLARM reception is unavailable on this platform.', True)
             return
@@ -457,7 +457,7 @@ class NativePages(QWidget):
             return
         self.flarm_device_note.setText('Scanning for a second USB tuner…')
 
-        def received(value):
+        def received(value: Any) -> None:
             current_key = str(self._flarm_settings.get('device_key') or '')
             current_serial = str(self._flarm_settings.get('device_serial') or '')
             current = current_key or current_serial
@@ -510,7 +510,7 @@ class NativePages(QWidget):
 
         self._request('/api/flarm/devices', callback=received, button=button)
 
-    def _save_flarm_settings(self, button):
+    def _save_flarm_settings(self, button: QPushButton) -> None:
         identity = self.flarm_device.currentData()
         if identity is None:
             self._notify('Scan for a second USB tuner before saving FLARM settings.', True)
@@ -531,7 +531,7 @@ class NativePages(QWidget):
         self._flarm_pending = True
         self._sync_flarm_buttons()
 
-        def saved(value):
+        def saved(value: Any) -> None:
             self._flarm_pending = False
             self._flarm_dirty = False
             self._flarm_settings = copy.deepcopy(value or {})
@@ -551,17 +551,17 @@ class NativePages(QWidget):
             self._sync_flarm_buttons()
             self._notify(str(error), True)
 
-    def _refresh_flarm(self):
+    def _refresh_flarm(self) -> None:
         if self._flarm_pending:
             return
 
-        def received(value):
+        def received(value: Any) -> None:
             self._flarm_settings = copy.deepcopy(value or {})
             self._update_flarm_settings(self._flarm_settings)
 
         self._request('/api/flarm', callback=received)
 
-    def _update_flarm_settings(self, value):
+    def _update_flarm_settings(self, value: Any) -> None:
         if not isinstance(value, dict):
             return
         if not self._flarm_dirty:
@@ -600,7 +600,7 @@ class NativePages(QWidget):
         )
         self._sync_flarm_buttons()
 
-    def _build_planefinder(self):
+    def _build_planefinder(self) -> None:
         page = self._page('planefinder', 'Plane Finder', provider=True)
         page.addWidget(self._button('Incoming API data…', lambda button: self.apiDataRequested.emit()))
         page.addWidget(self._help(
@@ -712,7 +712,7 @@ class NativePages(QWidget):
         page.addStretch(1)
         self._refresh_planefinder()
 
-    def _build_settings(self):
+    def _build_settings(self) -> None:
         page = self._page('settings', 'Data && settings')
         page.addWidget(self._field_group('Data outputs', 'outputs'))
         page.addWidget(self._button('FlightAware and OpenSky feeder output…', lambda button: self.set_page('flightaware')))
@@ -776,7 +776,7 @@ class NativePages(QWidget):
         page.addWidget(self._help('Exported settings omit the stored sharing key.'))
         page.addStretch(1)
 
-    def _build_sharing(self):
+    def _build_sharing(self) -> None:
         page = self._page('sharing', 'Flightradar24', provider=True)
         page.addWidget(self._help('Incoming API data and outgoing receiver sharing are independent. An API token is not a sharing key.'))
         page.addWidget(self._button('Flightradar24 API settings…', lambda button: self.apiSettingsRequested.emit()))
@@ -927,7 +927,7 @@ class NativePages(QWidget):
         page.addWidget(monitor)
         page.addStretch(1)
 
-    def _build_logs(self):
+    def _build_logs(self) -> None:
         page = self._page('logs', 'Logs && diagnostics')
         self.follow_logs = QCheckBox('Follow new log entries')
         self.follow_logs.setChecked(True)
@@ -954,7 +954,7 @@ class NativePages(QWidget):
             'Save diagnostic archive', 'omniradar-diagnostics.zip', 'ZIP archives (*.zip)', b)))
         page.addWidget(self._help('The diagnostic archive excludes sharing keys, antenna coordinates and registration answers. Logs remain available here.'))
 
-    def _edited(self, key):
+    def _edited(self, key: str) -> None:
         if not self._populating:
             self._dirty.add(key)
         if key == 'receiver' and not self._populating:
@@ -964,11 +964,11 @@ class NativePages(QWidget):
         if key in ('receiver', 'sample_rate') and not self._populating:
             self._input_visibility()
 
-    def _feed_mode_changed(self, _index):
+    def _feed_mode_changed(self, _index: int) -> None:
         self._edited('feed_mode')
         self._update_feed_mode_note()
 
-    def _update_feed_mode_note(self, receiver=None):
+    def _update_feed_mode_note(self, receiver: str | None = None) -> None:
         direct = self.feed_mode.currentData() == 'direct-usb'
         if direct:
             text = 'Direct USB is unavailable in this Windows runtime. The saved Pi24 values are a configuration template; the working Windows receiver remains in relay mode.'
@@ -980,7 +980,7 @@ class NativePages(QWidget):
                 text += f' Feeder currently reports receiver: {receiver}.'
         self.pi24_state.setText(text)
 
-    def _input_visibility(self):
+    def _input_visibility(self) -> None:
         receiver = self.fields['receiver'].currentData()
         native = receiver in ('usb', 'iq-file')
         sbs = receiver in ('sbs-tcp', 'sbs-serial')
@@ -1016,7 +1016,7 @@ class NativePages(QWidget):
             self.input_mode_note.clear()
             self.input_mode_note.hide()
 
-    def _value(self, key):
+    def _value(self, key: str) -> Any:
         widget = self.fields[key]
         if isinstance(widget, QCheckBox):
             return widget.isChecked()
@@ -1037,7 +1037,7 @@ class NativePages(QWidget):
             return value
         return text
 
-    def update_settings(self, settings, *, force=False):
+    def update_settings(self, settings: dict[str, Any], *, force: bool = False) -> None:
         """Refresh saved values without overwriting any in-progress field edits."""
         if not isinstance(settings, dict):
             return
@@ -1083,9 +1083,9 @@ class NativePages(QWidget):
         self._input_visibility()
         self._sync_buttons()
 
-    def refresh_settings(self, *, force=False, callback=None):
+    def refresh_settings(self, *, force: bool = False, callback: Callable[..., None] | None = None) -> None:
         generation = self._settings_generation
-        def received(value):
+        def received(value: Any) -> None:
             if generation != self._settings_generation:
                 return
             self.update_settings(value, force=force)
@@ -1094,7 +1094,7 @@ class NativePages(QWidget):
                 callback(value)
         self._request('/api/settings', callback=received)
 
-    def _save(self, groups, button):
+    def _save(self, groups: Sequence[str], button: QPushButton) -> None:
         keys = {key for group in groups for key in GROUPS[group]}
         try:
             proposed = copy.deepcopy(self.config)
@@ -1104,7 +1104,7 @@ class NativePages(QWidget):
             self._notify(str(error), True)
             return
         submitted = {key: self._value(key) for key in keys}
-        def saved(value):
+        def saved(value: Any) -> None:
             for key, submitted_value in submitted.items():
                 try:
                     unchanged = self._value(key) == submitted_value
@@ -1117,7 +1117,7 @@ class NativePages(QWidget):
             self._notify('Settings saved. Start the receiver to use them.')
         self._request('/api/settings', {'settings': proposed}, saved, button)
 
-    def _save_pi24(self, button):
+    def _save_pi24(self, button: QPushButton) -> None:
         try:
             submitted = {
                 'feed_mode': 'relay',
@@ -1138,7 +1138,7 @@ class NativePages(QWidget):
             self._notify(str(error), True)
             return
 
-        def saved(_value):
+        def saved(_value: object) -> None:
             if self.feed_mode.currentData() != submitted['feed_mode']:
                 index = self.feed_mode.findData(submitted['feed_mode'])
                 if index >= 0:
@@ -1159,7 +1159,7 @@ class NativePages(QWidget):
 
         self._request('/api/settings', {'settings': proposed}, saved, button)
 
-    def _apply_pi24_gain(self):
+    def _apply_pi24_gain(self) -> None:
         if self._value('receiver') != 'usb':
             self._notify('Select USB RTL-SDR under Receiver settings before copying a Pi24 gain value.', True)
             return
@@ -1173,7 +1173,7 @@ class NativePages(QWidget):
         self.fields['gain'].setValue(gain)
         self._notify(f'Copied {gain:g} dB into the unsaved Windows receiver gain. Save Receiver settings to use it.')
 
-    def _apply_pi24_windows_settings(self):
+    def _apply_pi24_windows_settings(self) -> None:
         if self._value('receiver') != 'usb':
             self._notify('Select USB RTL-SDR under Receiver settings before applying Pi24 values.', True)
             return
@@ -1211,18 +1211,18 @@ class NativePages(QWidget):
         self._dirty.update(changed)
         self._notify('Copied to unsaved controls. Save gain on Receiver and save the output/log switches under Data & settings before restarting.')
 
-    def _keep_sample(self):
+    def _keep_sample(self) -> None:
         if self._current_sample:
             self.baseline_summary.setText('Baseline: ' + self._current_sample)
             self._baseline_rate = self._sample_rate
 
-    def _select_gain_step(self, index):
+    def _select_gain_step(self, index: int) -> None:
         value = self.gain_steps.itemData(index)
         if value is not None and self._gain_options and self._gain_options[0] == self._value('device'):
             self.fields['gain'].setValue(value)
         self.gain_steps.setCurrentIndex(0)
 
-    def _update_quality(self, status, state):
+    def _update_quality(self, status: dict[str, Any], state: str) -> None:
         quality = status.get('quality') or {}
         source = status.get('input', '')
         options = (quality.get('device_index'), tuple(quality.get('gain_steps', ())))
@@ -1233,7 +1233,7 @@ class NativePages(QWidget):
             for value in options[1]:
                 self.gain_steps.addItem(f'{value:g} dB', value)
         self.gain_steps.setVisible(bool(options[1]) and options[0] == self._value('device'))
-        def metric(key, suffix):
+        def metric(key: str, suffix: str) -> str:
             value = quality.get(key)
             return 'unavailable' if value is None else f'{value}{suffix}'
         sample = None
@@ -1332,7 +1332,7 @@ class NativePages(QWidget):
                    if capture.get('enabled') else 'Local archive off.')
         self.capture_summary.setText(archive + (' Local profile: message-capture/' if capture.get('enabled') else ''))
 
-    def update_status(self, status):
+    def update_status(self, status: dict[str, Any]) -> None:
         if not isinstance(status, dict):
             return
         state = status.get('state', 'stopped')
@@ -1383,16 +1383,22 @@ class NativePages(QWidget):
         self._sync_buttons()
 
     @staticmethod
-    def _contributor_endpoint(stream):
+    def _contributor_endpoint(stream: dict[str, Any]) -> str:
+        value = stream.get('port')
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            return ''
         try:
-            port = int(stream.get('port'))
-        except (TypeError, ValueError):
+            port = int(value)
+        except ValueError:
+            return ''
+        if not 1 <= port <= 65535:
             return ''
         if stream.get('bind') == '127.0.0.1':
             return f'127.0.0.1:{port}'
         return f'this PC’s LAN address:{port}'
 
-    def _format_mlat_diagnostics(self, feeder, monitor, receiver_input, *, other_network_enabled=False):
+    def _format_mlat_diagnostics(self, feeder: dict[str, Any], monitor: dict[str, Any],
+                                 receiver_input: str | None, *, other_network_enabled: bool = False) -> str:
         if receiver_input == 'radarcape-http':
             return ('Request: not sent. Input: Radarcape HTTP snapshot. Flightradar24 upload and MLAT are '
                     'unavailable for this display-only input. Saved sharing settings are preserved.')
@@ -1436,7 +1442,7 @@ class NativePages(QWidget):
             sharing_note = '\nPlane Finder sharing is enabled. Flightradar24 asks T-feed operators sharing with another network to turn off both FR24 MLAT options.'
         return f'Request: {requested}\nInput: {input_label}.{note}\nService: {service_report}{monitor_line}{sharing_note}'
 
-    def _sync_buttons(self):
+    def _sync_buttons(self) -> None:
         if not hasattr(self, 'answer_button'):
             return
         editable = not self._running and not self._signup_running and not self._settings_requests
@@ -1475,7 +1481,7 @@ class NativePages(QWidget):
         self.signup_answer.setEnabled(self._signup_running and self.answer_button not in self._busy_buttons)
         self.answer_button.setEnabled(self._signup_running and self.answer_button not in self._busy_buttons)
 
-    def _notify(self, text, error=False):
+    def _notify(self, text: str, error: bool = False) -> None:
         self.banner.setText(str(text))
         self.banner.setProperty('error', error)
         self.banner.setStyleSheet(
@@ -1486,7 +1492,8 @@ class NativePages(QWidget):
         self.banner.show()
         self.notice.emit(str(text), error)
 
-    def _request(self, path, data=None, callback=None, button=None):
+    def _request(self, path: str, data: dict[str, Any] | None = None,
+                 callback: Callable[..., None] | None = None, button: QPushButton | None = None) -> None:
         if self._closed:
             return
         mutation = data is not None and path in (
@@ -1500,7 +1507,7 @@ class NativePages(QWidget):
             self._busy_buttons.add(button)
             button.setEnabled(False)
         self._sync_buttons()
-        def done(value, error=None):
+        def done(value: Any, error: Exception | None = None) -> None:
             if self._closed:
                 return
             if mutation:
@@ -1525,9 +1532,9 @@ class NativePages(QWidget):
         except Exception as error:
             done(None, error)
 
-    def _scan(self, button):
+    def _scan(self, button: QPushButton) -> None:
         self.device_note.setText('Scanning USB devices…')
-        def received(value):
+        def received(value: Any) -> None:
             self.device_list.clear()
             devices = value.get('devices') or []
             for device in devices:
@@ -1540,11 +1547,11 @@ class NativePages(QWidget):
             self._device_selection()
         self._request('/api/devices', callback=received, button=button)
 
-    def _device_selection(self):
+    def _device_selection(self) -> None:
         item = self.device_list.currentItem()
         self.use_device_button.setEnabled(item is not None and item.data(Qt.ItemDataRole.UserRole) is not None)
 
-    def _use_device(self):
+    def _use_device(self) -> None:
         item = self.device_list.currentItem()
         if item is None or item.data(Qt.ItemDataRole.UserRole) is None:
             return
@@ -1553,13 +1560,13 @@ class NativePages(QWidget):
         self.fields['receiver'].setCurrentIndex(self.fields['receiver'].findData('usb'))
         self._notify('USB decoder index selected. Save receiver settings to use it.')
 
-    def _choose_recording(self):
+    def _choose_recording(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(self, 'Choose recorded I/Q file', '', 'Unsigned 8-bit I/Q (*.uc8);;All files (*)')
         if filename:
             self.fields['iq_file'].setText(filename)
             self._edited('iq_file')
 
-    def _choose_ini(self):
+    def _choose_ini(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(self, 'Choose fr24feed.ini', '', 'INI files (*.ini);;All files (*)')
         if not filename:
             return
@@ -1574,17 +1581,17 @@ class NativePages(QWidget):
         except (OSError, UnicodeError, ValueError) as error:
             self._notify(str(error), True)
 
-    def _invalidate_import(self):
+    def _invalidate_import(self) -> None:
         self._import_preview = None
         self.import_result.hide()
         self._sync_buttons()
 
-    def _preview_import(self, button):
+    def _preview_import(self, button: QPushButton) -> None:
         text = self.ini_text.toPlainText()
         if len(text.encode('utf-8')) > 65536:
             self._notify('Choose an INI file smaller than 64 KB.', True)
             return
-        def previewed(value):
+        def previewed(value: Any) -> None:
             if self.ini_text.toPlainText() != text:
                 self._notify('The INI changed while previewing. Preview it again.', True)
                 return
@@ -1597,50 +1604,50 @@ class NativePages(QWidget):
             self._sync_buttons()
         self._request('/api/import', {'text': text}, previewed, button)
 
-    def _apply_import(self, button):
+    def _apply_import(self, button: QPushButton) -> None:
         text = self.ini_text.toPlainText()
         if self._import_preview is None or text != self._import_preview:
             self._notify('Preview the changed INI before applying it.', True)
             return
-        def applied(value):
+        def applied(value: Any) -> None:
             self.ini_text.clear()
             self._dirty.clear()
             self.refresh_settings(force=True)
             self._notify('Imported settings saved. ' + ' '.join(value.get('warnings') or []))
         self._request('/api/import/apply', {'text': text}, applied, button)
 
-    def _save_key(self, button):
+    def _save_key(self, button: QPushButton) -> None:
         key = self.key_edit.text().strip()
         if not key:
             self._notify('Paste a sharing key first, or use Remove stored key.', True)
             return
-        def saved(value):
+        def saved(value: Any) -> None:
             self.key_edit.clear()
             self.refresh_settings()
             self._notify(self.key_storage)
         self._request('/api/key', {'key': key}, saved, button)
 
-    def _clear_key(self, button):
-        def cleared(value):
+    def _clear_key(self, button: QPushButton) -> None:
+        def cleared(value: Any) -> None:
             self.key_edit.clear()
             self.refresh_settings()
             self._notify('Stored sharing key removed.')
         self._request('/api/key', {'key': ''}, cleared, button)
 
-    def _mark_planefinder_dirty(self):
+    def _mark_planefinder_dirty(self) -> None:
         self._planefinder_dirty = True
 
-    def _planefinder_code_edited(self, text):
+    def _planefinder_code_edited(self, text: str) -> None:
         self._mark_planefinder_dirty()
         self._sync_buttons()
 
-    def _refresh_planefinder(self):
+    def _refresh_planefinder(self) -> None:
         if self._closed or self._planefinder_pending:
             return
         self._planefinder_pending = True
         generation = self._settings_generation
 
-        def received(value, error=None):
+        def received(value: Any, error: Exception | None = None) -> None:
             self._planefinder_pending = False
             if self._closed or generation != self._settings_generation:
                 return
@@ -1654,7 +1661,7 @@ class NativePages(QWidget):
         except Exception as error:
             received(None, error)
 
-    def update_planefinder(self, value):
+    def update_planefinder(self, value: Any) -> None:
         if not isinstance(value, dict):
             return
         self._planefinder_config = copy.deepcopy(value)
@@ -1717,7 +1724,7 @@ class NativePages(QWidget):
         self._sync_buttons()
 
     @staticmethod
-    def _planefinder_recovery_warning(value):
+    def _planefinder_recovery_warning(value: Any) -> str:
         warning = str(value.get('registration_warning') or
                       'Plane Finder returned a receiver code, but Windows could not save it securely.')
         return (warning + ' Use Copy share code, paste it into the receiver share code field above, then save '
@@ -1725,7 +1732,7 @@ class NativePages(QWidget):
                 'code is saved securely.')
 
     @staticmethod
-    def _format_planefinder_time(value):
+    def _format_planefinder_time(value: Any) -> str:
         if isinstance(value, (int, float)):
             try:
                 value = dt.datetime.fromtimestamp(value).astimezone()
@@ -1734,13 +1741,13 @@ class NativePages(QWidget):
         elif isinstance(value, str):
             try:
                 value = dt.datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone()
-            except ValueError:
-                return value
+            except (ValueError, OverflowError, OSError):
+                return str(value)
         if isinstance(value, dt.datetime):
             return value.strftime('%d %b %Y %H:%M:%S %Z').strip()
         return str(value)
 
-    def _save_planefinder(self, button, *, code_only=False):
+    def _save_planefinder(self, button: QPushButton, *, code_only: bool = False) -> None:
         code = self.planefinder_code.text().strip()
         enabled = self.planefinder_enabled.isChecked()
         metadata = self.planefinder_metadata.isChecked()
@@ -1753,7 +1760,7 @@ class NativePages(QWidget):
         if code:
             data['share_code'] = code
 
-        def saved(value):
+        def saved(value: Any) -> None:
             if code and not value.get('has_share_code'):
                 self._notify('The receiver code was not confirmed as saved. Your entry is still in the field.', True)
                 return
@@ -1769,7 +1776,7 @@ class NativePages(QWidget):
 
         self._request('/api/planefinder', data, saved, button)
 
-    def _register_planefinder(self, button):
+    def _register_planefinder(self, button: QPushButton) -> None:
         if (self._planefinder_config.get('has_share_code') or
                 self._planefinder_config.get('has_recovery_code') or self._planefinder_registering):
             return
@@ -1781,7 +1788,7 @@ class NativePages(QWidget):
         self._planefinder_registering = True
         self._sync_buttons()
 
-        def registered(value, error=None):
+        def registered(value: Any, error: Exception | None = None) -> None:
             self._planefinder_registering = False
             self._busy_buttons.discard(button)
             button.setEnabled(True)
@@ -1816,13 +1823,13 @@ class NativePages(QWidget):
         except Exception as error:
             registered(None, error)
 
-    def _copy_planefinder_code(self, button):
+    def _copy_planefinder_code(self, button: QPushButton) -> None:
         if not (self._planefinder_config.get('has_share_code') or
                 self._planefinder_config.get('has_recovery_code')):
             self._notify('No stored receiver share code is available to copy.', True)
             return
 
-        def copied(value, error=None):
+        def copied(value: Any, error: Exception | None = None) -> None:
             if error is not None:
                 self._notify(str(error), True)
                 return
@@ -1839,14 +1846,14 @@ class NativePages(QWidget):
 
         self._request('/api/planefinder/copy-code', {}, copied, button)
 
-    def _register_planefinder_support(self, button):
+    def _register_planefinder_support(self, button: QPushButton) -> None:
         if (self._planefinder_config.get('has_share_code') or
                 self._planefinder_config.get('has_recovery_code') or self._planefinder_registering):
             return
         self._planefinder_registering = True
         self._sync_buttons()
 
-        def registered(value, error=None):
+        def registered(value: Any, error: Exception | None = None) -> None:
             self._planefinder_registering = False
             self._sync_buttons()
             if error is not None:
@@ -1871,14 +1878,14 @@ class NativePages(QWidget):
 
         self._request('/api/planefinder/register', {}, registered, button)
 
-    def _show_planefinder_registration_fallback(self):
+    def _show_planefinder_registration_fallback(self) -> None:
         text = getattr(self, '_planefinder_registration_text_value', '')
         self.planefinder_registration_fallback.setPlainText(text)
         self.planefinder_registration_fallback.show()
         self.planefinder_copy_request.show()
         self._notify('No mail app is available. The prepared email is shown below; select and copy it or use Copy email draft.')
 
-    def _copy_planefinder_request(self, button):
+    def _copy_planefinder_request(self, button: QPushButton) -> None:
         text = getattr(self, '_planefinder_registration_text_value', '')
         if not text:
             self._notify('No prepared Plane Finder email draft is available.', True)
@@ -1886,8 +1893,8 @@ class NativePages(QWidget):
         QApplication.clipboard().setText(text)
         self._notify('Plane Finder email draft copied.')
 
-    def _disconnect_planefinder(self, button):
-        def disconnected(value):
+    def _disconnect_planefinder(self, button: QPushButton) -> None:
+        def disconnected(value: Any) -> None:
             self.planefinder_code.clear()
             self.planefinder_email.clear()
             self.planefinder_registration_status.clear()
@@ -1899,8 +1906,8 @@ class NativePages(QWidget):
 
         self._request('/api/planefinder/disconnect', {}, disconnected, button)
 
-    def _start_signup(self, button):
-        def started(value):
+    def _start_signup(self, button: QPushButton) -> None:
+        def started(value: Any) -> None:
             self._signup_open = True
             self._signup_running = True
             self._sync_buttons()
@@ -1908,8 +1915,8 @@ class NativePages(QWidget):
             self._notify('Official registration started. Answer the prompts below.')
         self._request('/api/signup/start', {}, started, button)
 
-    def _stop_signup(self, button):
-        def stopped(value):
+    def _stop_signup(self, button: QPushButton) -> None:
+        def stopped(value: Any) -> None:
             self._signup_running = False
             self._signup_open = False
             self.signup_answer.clear()
@@ -1919,17 +1926,17 @@ class NativePages(QWidget):
             self._notify('Registration closed.')
         self._request('/api/signup/stop', {}, stopped, button)
 
-    def _answer_signup(self):
+    def _answer_signup(self) -> None:
         if not self._signup_running or self.answer_button in self._busy_buttons:
             return
         answer = self.signup_answer.text()
-        def answered(value):
+        def answered(value: Any) -> None:
             self.signup_answer.clear()
             self.signup_answer.setFocus()
             self._poll_signup()
         self._request('/api/signup/answer', {'answer': answer}, answered, self.answer_button)
 
-    def update_signup(self, value):
+    def update_signup(self, value: Any) -> None:
         text = value.get('text') or ('Waiting for the official wizard…' if value.get('running') else 'Registration is not running.')
         if text != self._last_signup_text:
             self.signup_text.setPlainText(text)
@@ -1943,11 +1950,11 @@ class NativePages(QWidget):
             self.refresh_settings()
         self._sync_buttons()
 
-    def _poll_signup(self):
+    def _poll_signup(self) -> None:
         if self._signup_pending or self._closed:
             return
         self._signup_pending = True
-        def done(value, error=None):
+        def done(value: Any, error: Exception | None = None) -> None:
             self._signup_pending = False
             if self._closed:
                 return
@@ -1960,7 +1967,7 @@ class NativePages(QWidget):
         except Exception as error:
             done(None, error)
 
-    def _render_logs(self):
+    def _render_logs(self) -> None:
         source = self.log_source_filter.currentData() or ''
         query = self.log_search.text().strip().casefold()
         lines = []
@@ -1986,18 +1993,18 @@ class NativePages(QWidget):
         scroll.setValue(scroll.maximum() if self.follow_logs.isChecked() else previous)
         self._last_logs = text
 
-    def _copy_logs(self):
+    def _copy_logs(self) -> None:
         text = self.log_output.toPlainText()
         QApplication.clipboard().setText(text)
         self._notify('Copied visible log entries to clipboard.')
 
-    def refresh_logs(self, button=None):
+    def refresh_logs(self, button: QPushButton | None = None) -> None:
         if self._logs_pending or self._closed:
             return
         self._logs_pending = True
         if button is not None:
             button.setEnabled(False)
-        def done(value, error=None):
+        def done(value: Any, error: Exception | None = None) -> None:
             self._logs_pending = False
             if self._closed:
                 return
@@ -2013,11 +2020,11 @@ class NativePages(QWidget):
         except Exception as error:
             done(None, error)
 
-    def _export(self, path, title, filename, filters, button):
+    def _export(self, path: str, title: str, filename: str, filters: str, button: QPushButton) -> None:
         target, _ = QFileDialog.getSaveFileName(self, title, filename, filters)
         if not target:
             return
-        def received(value):
+        def received(value: Any) -> None:
             content = value.encode('utf-8') if isinstance(value, str) else value
             if not isinstance(content, bytes):
                 raise ValueError('The export did not contain a file.')
@@ -2025,7 +2032,7 @@ class NativePages(QWidget):
             self._notify('Saved ' + str(Path(target)))
         self._request(path, callback=received, button=button)
 
-    def set_page(self, name):
+    def set_page(self, name: str) -> None:
         name = {'advanced': 'settings', 'data': 'settings', 'flightradar24': 'sharing'}.get(name, name)
         widget = self.pages.get(name)
         if name == 'marine' or widget is not None and self.aviation.indexOf(widget) >= 0:
@@ -2037,7 +2044,7 @@ class NativePages(QWidget):
         elif widget is not None:
             self.tabs.setCurrentWidget(widget)
 
-    def _page_changed(self, index):
+    def _page_changed(self, index: int) -> None:
         current = self.aviation.currentWidget()
         if current in self.network_layouts:
             self.network_layouts[current].addWidget(self.feeder_controls)
@@ -2051,7 +2058,7 @@ class NativePages(QWidget):
         elif current is self.pages['planefinder']:
             self._refresh_planefinder()
 
-    def _poll_auxiliary(self):
+    def _poll_auxiliary(self) -> None:
         if self._signup_open:
             self._poll_signup()
         if self.isVisible() and self.tabs.currentWidget() is self.pages.get('logs'):
@@ -2059,20 +2066,20 @@ class NativePages(QWidget):
         elif self.isVisible() and self.tabs.currentWidget() is self.pages.get('flarm'):
             self._refresh_flarm()
 
-    def stop_polling(self):
+    def stop_polling(self) -> None:
         self._closed = True
         self._timer.stop()
 
-    def pause_polling(self):
+    def pause_polling(self) -> None:
         """Pause new auxiliary polls while pending callbacks remain usable."""
         self._timer.stop()
 
-    def resume_polling(self):
+    def resume_polling(self) -> None:
         """Resume after a cancelled or failed application shutdown."""
         if not self._closed:
             self._timer.start()
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent) -> None:
         self.stop_polling()
         super().closeEvent(event)
 

@@ -15,6 +15,7 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Any, Callable, Iterable
 
 from .config import ConfigError
 
@@ -27,15 +28,16 @@ _SERIAL = re.compile(r'^[A-Za-z0-9_.:-]{1,128}$')
 _DEVICE_KEY = re.compile(r'^rtl:[0-9a-f]{64}$')
 
 
-def inventory_devices(executable, primary_index=-1, *, skip_indexes=(), run=subprocess.run):
+def inventory_devices(executable: str | Path, primary_index: int = -1, *, skip_indexes: Iterable[int] = (),
+                      run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run) -> list[dict[str, str]]:
     """Read bounded device metadata; helper omits serial queries for active indices."""
     if os.name != 'nt':
         return []
     try:
         argv = [str(executable), '--list', '--primary-index', str(primary_index)]
-        for index in sorted({int(value) for value in skip_indexes}):
-            if index >= 0:
-                argv.extend(['--skip-index', str(index)])
+        for excluded in sorted({int(value) for value in skip_indexes}):
+            if excluded >= 0:
+                argv.extend(['--skip-index', str(excluded)])
         result = run(argv,
                      capture_output=True, timeout=8,
                      creationflags=0x08000000 if os.name == 'nt' else 0)
@@ -72,7 +74,8 @@ def inventory_devices(executable, primary_index=-1, *, skip_indexes=(), run=subp
     return candidates
 
 
-def list_devices(executable, primary_index=-1, *, skip_indexes=(), run=subprocess.run):
+def list_devices(executable: str | Path, primary_index: int = -1, *, skip_indexes: Iterable[int] = (),
+                 run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run) -> list[dict[str, str]]:
     """Safely enumerate unique stable RTL-SDR serials, excluding the primary."""
     candidates = [device for device in inventory_devices(executable, primary_index,
                                                           skip_indexes=skip_indexes, run=run)
@@ -86,7 +89,7 @@ def list_devices(executable, primary_index=-1, *, skip_indexes=(), run=subproces
             and (not device['serial'] or serial_counts[device['serial']] == 1)]
 
 
-def resolve_primary_device(selector, inventory):
+def resolve_primary_device(selector: object, inventory: list[dict[str, str]]) -> dict[str, str] | None:
     """Resolve a saved numeric index, USB serial or product-name selector."""
     if not isinstance(selector, str) or not isinstance(inventory, list):
         return None
@@ -110,17 +113,20 @@ def resolve_primary_device(selector, inventory):
     return matches[0] if len(matches) == 1 else None
 
 
-def _number(value, low=None, high=None):
+def _number(value: object, low: float | None = None, high: float | None = None) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     if not math.isfinite(number) or (low is not None and number < low) or (
             high is not None and number > high):
         return None
     return number
 
 
-def _text(value, limit):
+def _text(value: object, limit: int) -> str:
     if not isinstance(value, str):
         return ''
     return ''.join(character for character in value.strip() if character.isprintable())[:limit]
@@ -133,8 +139,8 @@ class FlarmService:
     Track data stays in memory and is never forwarded to ADS-B providers.
     """
 
-    def __init__(self, profile_dir, *, clock=time.time, track_ttl=TRACK_TTL_SECONDS,
-                 supported=True, support_message=''):
+    def __init__(self, profile_dir: Path | str, *, clock: Callable[[], float] = time.time,
+                 track_ttl: float = TRACK_TTL_SECONDS, supported: bool = True, support_message: str = '') -> None:
         self.profile_dir = Path(profile_dir)
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         self._settings_path = self.profile_dir / 'flarm-settings.json'
@@ -142,10 +148,10 @@ class FlarmService:
         self._track_ttl = float(track_ttl)
         self.supported = bool(supported)
         self.support_message = str(support_message)[:300]
-        self._device_index = None
+        self._device_index: int | None = None
         self._lock = threading.RLock()
         self._salt = secrets.token_bytes(32)
-        self._tracks = {}
+        self._tracks: dict[str, dict[str, Any]] = {}
         self._state = 'disabled'
         self._message = 'FLARM reception is disabled.'
         self._error = ''
@@ -156,7 +162,7 @@ class FlarmService:
             self._state = 'waiting'
             self._message = 'Waiting for the selected FLARM receiver.'
 
-    def _load_settings(self):
+    def _load_settings(self) -> dict[str, Any]:
         try:
             raw = json.loads(self._settings_path.read_text(encoding='utf-8'))
             if not isinstance(raw, dict) or set(raw) - set(DEFAULT_SETTINGS):
@@ -167,7 +173,7 @@ class FlarmService:
             return dict(DEFAULT_SETTINGS)
 
     @staticmethod
-    def _validate_settings(value, *, partial):
+    def _validate_settings(value: object, *, partial: bool) -> dict[str, Any]:
         if not isinstance(value, dict):
             raise ConfigError('FLARM settings must be an object.')
         if set(value) - set(DEFAULT_SETTINGS):
@@ -190,7 +196,7 @@ class FlarmService:
         return {'enabled': value['enabled'], 'device_serial': serial, 'device_key': device_key}
 
     @staticmethod
-    def _write_private(path, payload):
+    def _write_private(path: Path, payload: bytes) -> None:
         descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + '.')
         try:
             with os.fdopen(descriptor, 'wb') as stream:
@@ -199,8 +205,8 @@ class FlarmService:
         finally:
             Path(temporary).unlink(missing_ok=True)
 
-    def configure(self, settings, *, primary_device_serial='', device_serial='',
-                  device_key='', device_index=None):
+    def configure(self, settings: dict[str, Any], *, primary_device_serial: str = '', device_serial: str = '',
+                  device_key: str = '', device_index: str | int | None = None) -> dict[str, Any]:
         if not isinstance(settings, dict):
             raise ConfigError('FLARM settings must be an object.')
         settings = dict(settings)
@@ -248,7 +254,8 @@ class FlarmService:
                 self._message = 'FLARM reception is disabled.'
         return self.snapshot()
 
-    def adopt_device_identity(self, *, device_key, device_serial='', device_index=None):
+    def adopt_device_identity(self, *, device_key: str, device_serial: str = '',
+                              device_index: str | int | None = None) -> bool:
         """Migrate an old serial-only preference after one unique helper match."""
         if not _DEVICE_KEY.fullmatch(device_key):
             return False
@@ -267,16 +274,16 @@ class FlarmService:
             self._device_index = int(device_index) if device_index is not None else None
             return True
 
-    def set_device_index(self, index):
+    def set_device_index(self, index: int | None) -> None:
         with self._lock:
             self._device_index = int(index) if index is not None else None
 
     @property
-    def preferences(self):
+    def preferences(self) -> dict[str, Any]:
         with self._lock:
             return copy.deepcopy(self._settings)
 
-    def set_status(self, state, message, error=''):
+    def set_status(self, state: str, message: str, error: str = '') -> None:
         allowed = {'starting', 'running', 'waiting', 'error', 'disabled'}
         if state not in allowed:
             raise ValueError('Unknown FLARM service state.')
@@ -285,7 +292,7 @@ class FlarmService:
             self._message = str(message)[:300]
             self._error = str(error)[:300] if error else ''
 
-    def ingest(self, report):
+    def ingest(self, report: object) -> bool:
         """Accept a report only when its decoder explicitly permits tracking."""
         if not isinstance(report, dict):
             return False
@@ -317,7 +324,7 @@ class FlarmService:
             previous = self._tracks.get(digest)
             if previous and observed_at <= previous['observed_at']:
                 return False
-            track = {
+            track: dict[str, Any] = {
                 'id': 'flarm-' + digest[:16],
                 'latitude': latitude,
                 'longitude': longitude,
@@ -334,9 +341,9 @@ class FlarmService:
                     track[target] = value
             for source, target in (('callsign', 'callsign'), ('registration', 'registration'),
                                    ('aircraft_type', 'aircraft_type')):
-                value = _text(report.get(source), 32)
-                if value:
-                    track[target] = value
+                label = _text(report.get(source), 32)
+                if label:
+                    track[target] = label
             self._tracks[digest] = track
             self._purge_locked(now)
             while len(self._tracks) > MAX_TRACKS:
@@ -344,12 +351,12 @@ class FlarmService:
                 self._tracks.pop(oldest, None)
             return True
 
-    def _purge_locked(self, now):
+    def _purge_locked(self, now: float) -> None:
         expired = [key for key, track in self._tracks.items() if track['expires_at'] <= now]
         for key in expired:
             self._tracks.pop(key, None)
 
-    def snapshot(self, *, scan_allowed=True):
+    def snapshot(self, *, scan_allowed: bool = True) -> dict[str, Any]:
         with self._lock:
             self._purge_locked(self._clock())
             tracks = sorted((copy.deepcopy(track) for track in self._tracks.values()),

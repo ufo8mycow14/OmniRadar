@@ -1,8 +1,12 @@
 """Modeless receiver views, with historical queries only while a chart is visible."""
+from __future__ import annotations
+
 import time
+from typing import Any, Callable
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QDialog, QLabel, QScrollArea, QTabWidget, QVBoxLayout
+from PySide6.QtGui import QHideEvent
+from PySide6.QtWidgets import QDialog, QLabel, QScrollArea, QTabWidget, QVBoxLayout, QWidget
 
 from .native_receiver_performance import NativeReceiverPerformance
 from .native_receiver_views import NativeAircraftPerspective, NativeCoveragePlot
@@ -12,7 +16,7 @@ class ReceiverViewsDialog(QDialog):
     aircraftSelected = Signal(str)
     TITLES = ('3D receiver view', '3D coverage', 'Receiver performance')
 
-    def __init__(self, invoke, parent=None):
+    def __init__(self, invoke: Callable[..., None], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle('Receiver views')
         self.resize(960, 720)
@@ -33,18 +37,20 @@ class ReceiverViewsDialog(QDialog):
         layout.addWidget(self.tabs)
         layout.addWidget(self.note)
         self.perspective.aircraftSelected.connect(self.aircraftSelected)
-        self._status, self._config, self._selected = {}, {}, ''
-        self._query_key = None
+        self._status: dict[str, Any] = {}
+        self._config: dict[str, Any] = {}
+        self._selected = ''
+        self._query_key: tuple[object, ...] | None = None
         self._request_id = 0
         self._next_query = 0.0
         self.tabs.currentChanged.connect(self.refresh)
 
-    def update_receiver(self, status, config, selected):
+    def update_receiver(self, status: dict[str, Any], config: dict[str, Any], selected: str) -> None:
         self._status, self._config, self._selected = status, config, selected
         if self.isVisible():
             self.refresh()
 
-    def refresh(self, *_args):
+    def refresh(self, *_args: object) -> None:
         if not self.isVisible():
             return
         index = self.tabs.currentIndex()
@@ -73,7 +79,7 @@ class ReceiverViewsDialog(QDialog):
         request_id = self._request_id
         self.note.setText('Loading the last 24 hours of live receiver history…')
 
-        def loaded(result, error=None):
+        def loaded(result: dict[str, Any] | None, error: Exception | None = None) -> None:
             if self._request_id != request_id:
                 return
             self._next_query = time.monotonic() + (10 if error else 60)
@@ -86,7 +92,7 @@ class ReceiverViewsDialog(QDialog):
         path = '/api/receiver-coverage' if index == 1 else '/api/receiver-performance'
         self.invoke(path, None, loaded)
 
-    def hideEvent(self, event):
+    def hideEvent(self, event: QHideEvent) -> None:
         self._request_id += 1
         self._query_key = None
         self._status = {}

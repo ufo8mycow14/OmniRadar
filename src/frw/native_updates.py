@@ -1,17 +1,23 @@
 """Background update checks and a native, opt-in installation interface."""
-from concurrent.futures import ThreadPoolExecutor
-import json
-from pathlib import Path
-import time
+from __future__ import annotations
 
-from PySide6.QtCore import QObject, QTimer, Signal, Qt, QUrl
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Callable
+
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox,
-                              QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (
+    QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout,
+    QWidget,
+)
 
 from . import __version__
-from .updates import (UpdatePreferences, check_release, download_release,
-                      installation_supported, prepare_update)
+from .updates import (
+    Release, UpdatePreferences, check_release, download_release, installation_supported, prepare_update,
+)
 
 
 class UpdateManager(QObject):
@@ -20,18 +26,19 @@ class UpdateManager(QObject):
     downloadProgress = Signal(int, int)
     installReady = Signal(object)
 
-    def __init__(self, directory, parent=None, *, enabled=None):
+    def __init__(self, directory: Path | str, parent: QObject | None = None, *, enabled: bool | None = None) -> None:
         super().__init__(parent)
         self.directory = Path(directory)
         self.preferences = UpdatePreferences(directory)
         self.supported = installation_supported() if enabled is None else enabled
-        self.release = self.installer = None
+        self.release: Release | None = None
+        self.installer: Path | None = None
         self.busy = self.closed = False
         self.status = 'Checks GitHub every 12 hours while the app is running.' if self.supported else 'In-app updates require the packaged Windows application.'
         self.progress = 0
-        self.countdown = None
-        self.can_install = lambda: True
-        self.resume_receiver = lambda: False
+        self.countdown: int | None = None
+        self.can_install: Callable[[], bool] = lambda: True
+        self.resume_receiver: Callable[[], bool] = lambda: False
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='updates')
         self.completed.connect(self._complete)
         self.downloadProgress.connect(self._progress)
@@ -50,7 +57,7 @@ class UpdateManager(QObject):
         if self.supported:
             self._next_due_poll = time.monotonic()+5
 
-    def tick(self):
+    def tick(self) -> None:
         if self.closed or not self.supported:
             return
         if self.countdown is not None and self.release is not None:
@@ -70,7 +77,7 @@ class UpdateManager(QObject):
             if not self.busy and self.countdown is None and self.preferences.due():
                 self.check()
 
-    def save_preferences(self, checks, automatic):
+    def save_preferences(self, checks: bool, automatic: bool) -> None:
         self.preferences.value.update(check_automatically=bool(checks), install_automatically=bool(checks and automatic))
         self.preferences.save()
         if not automatic or not checks:
@@ -85,12 +92,12 @@ class UpdateManager(QObject):
                 self.download()
         self.changed.emit()
 
-    def _run(self, operation, function):
+    def _run(self, operation: str, function: Callable[[], Release | Path | None]) -> None:
         if self.closed or self.busy:
             return
         self.busy = True
         self.changed.emit()
-        def work():
+        def work() -> None:
             try:
                 value, error = function(), None
             except Exception as exc:
@@ -98,7 +105,7 @@ class UpdateManager(QObject):
             self.completed.emit(operation, value, error)
         self.pool.submit(work)
 
-    def check(self):
+    def check(self) -> None:
         if not self.supported or self.busy or self.closed:
             return
         self.countdown = None
@@ -113,46 +120,51 @@ class UpdateManager(QObject):
         self.status = 'Checking published GitHub releases…'
         self._run('check', lambda: check_release(__version__))
 
-    def download(self):
-        if self.release is None or self.busy or self.closed:
+    def download(self) -> None:
+        release = self.release
+        if release is None or self.busy or self.closed:
             return
-        self.status = f'Downloading {self.release.version}… Reception continues.'
+        self.status = f'Downloading {release.version}… Reception continues.'
         self.progress = 0
-        self._run('download', lambda: download_release(self.release, self.directory/'updates', self.downloadProgress.emit))
+        self._run('download', lambda: download_release(release, self.directory/'updates', self.downloadProgress.emit))
 
-    def _progress(self, received, total):
+    def _progress(self, received: int, total: int) -> None:
         if not self.closed:
             self.progress = int(received*100/max(1,total))
             self.changed.emit()
 
-    def _complete(self, operation, value, error):
+    def _complete(self, operation: str, value: Release | Path | None, error: Exception | None) -> None:
         if self.closed:
             return
         self.busy = False
         if error:
             self.status = 'Update '+operation+' failed: '+str(error)
             self.countdown = None
-        elif operation == 'check':
+        elif operation == 'check' and (isinstance(value, Release) or value is None):
             self.release = value
             self.installer = None
             self.countdown = None
             self.status = f'Version {value.version} is available.' if value else f'You are up to date ({__version__}).'
             if value and self._automatic_allowed():
                 self.download()
-        elif operation == 'download' and self.release is not None:
+        elif operation == 'download' and self.release is not None and isinstance(value, Path):
             self.installer = value
             self.progress = 100
             self.status = f'Version {self.release.version} downloaded and SHA-256 verified. Ready to install.'
             if self._automatic_allowed():
                 self.countdown = 60
+        else:
+            self.countdown = None
+            self.installer = None
+            self.status = 'Update ' + operation + ' failed: invalid response.'
         self.changed.emit()
 
-    def _automatic_allowed(self):
+    def _automatic_allowed(self) -> bool:
         value = self.preferences.value
-        return (self.release and value['check_automatically'] and value['install_automatically']
-                and value['auto_attempted_version'] != self.release.version)
+        return bool(self.release and value['check_automatically'] and value['install_automatically']
+                    and value['auto_attempted_version'] != self.release.version)
 
-    def postpone(self):
+    def postpone(self) -> None:
         self.countdown = None
         if self.release:
             self.preferences.value['auto_attempted_version'] = self.release.version
@@ -165,7 +177,7 @@ class UpdateManager(QObject):
         self.status = 'Automatic installation postponed for this version. You can install it manually here.'
         self.changed.emit()
 
-    def install(self):
+    def install(self) -> None:
         if self.busy or self.closed or not self.release:
             return
         if self.installer is None:
@@ -182,14 +194,14 @@ class UpdateManager(QObject):
         self.countdown = None
         self.installReady.emit(plan)
 
-    def finish(self):
+    def finish(self) -> None:
         self.closed = True
         self.timer.stop()
         self.pool.shutdown(wait=False,cancel_futures=True)
 
 
 class UpdateDialog(QDialog):
-    def __init__(self, manager, parent=None):
+    def __init__(self, manager: UpdateManager, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.manager = manager
         self.setWindowTitle('Software updates')
@@ -243,7 +255,7 @@ class UpdateDialog(QDialog):
         self.finished.connect(lambda _: manager.changed.disconnect(self.refresh))
         self.refresh()
 
-    def _save(self):
+    def _save(self) -> None:
         try:
             self.manager.save_preferences(self.checks.isChecked(),self.automatic.isChecked())
             if not self.checks.isChecked():
@@ -252,16 +264,16 @@ class UpdateDialog(QDialog):
             self.manager.status = 'Could not save update preferences: '+str(error)
         self.refresh()
 
-    def _install(self):
+    def _install(self) -> None:
         if self.manager.installer:
             self.accept()
         self.manager.install()
 
-    def _open_release_notes(self):
+    def _open_release_notes(self) -> None:
         if self.manager.release and self.manager.release.page:
             QDesktopServices.openUrl(QUrl(self.manager.release.page))
 
-    def refresh(self):
+    def refresh(self) -> None:
         manager = self.manager
         self.status.setText(manager.status)
         self.progress.setValue(manager.progress)

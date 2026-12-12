@@ -735,6 +735,34 @@ class DesktopIntegrationTests(unittest.TestCase):
         window.traffic.setCurrentIndex(window.traffic.findData('both'))
         self.assertTrue(window._map3d_action.isChecked())
 
+    def test_damaged_view_preferences_fall_back_to_the_traffic_default(self):
+        self.ui_settings.setValue('airspace/view', ['bad'])
+        self.ui_settings.setValue('airspace/sea-view', 'missing')
+        self.ui_settings.setValue('airspace/traffic', 'sea')
+        self.ui_settings.setValue('workspace/version', 'invalid')
+        self.window._restore_ui_state()
+        self.assertEqual(self.window.traffic.currentData(), 'sea')
+        self.assertTrue(self.window.map.marine_button.isChecked())
+        self.assertTrue(self.window._marine_action.isChecked())
+        self.assertTrue(self.window._legacy_workspace_state)
+        self.window.traffic.setCurrentIndex(self.window.traffic.findData('air'))
+        self.assertTrue(self.window.map.radar_button.isChecked())
+        self.assertTrue(self.window._atc_action.isChecked())
+
+    def test_missing_shipping_reply_recovers_without_changing_view(self):
+        def reply(path, callback):
+            self.assertEqual(path, '/api/marine')
+            callback(None, None)
+
+        with patch.object(self.window.dispatcher, 'invoke', side_effect=reply):
+            self.window.traffic.setCurrentIndex(self.window.traffic.findData('sea'))
+            self.window._refresh_marine()
+        self.assertIsNone(self.window._marine_started)
+        self.assertIn('Shipping unavailable', self.window._marine_feed['error'])
+        self.assertTrue(self.window.map.marine_button.isChecked())
+        self.window._render_marine({'tracks': []})
+        self.assertNotIn('error', self.window._marine_feed)
+
     def test_aircraft_key_control_opens_guide_from_docked_or_detached_map(self):
         with patch('frw.desktop.AircraftSymbolGuide.open') as show_guide:
             self.window.map.key_button.click()

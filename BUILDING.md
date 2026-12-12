@@ -28,6 +28,8 @@ The optional [.env.example](.env.example) lists **test-process** defaults. The a
 
 `check-source.py` runs the portable application-logic/native-widget tests without requiring privately staged binaries or a radio. It uses offscreen Qt and temporary test profiles. Linux-specific skips and OS differences must be reported as such. It does not establish live radio, upload, MLAT, real email delivery or screen-reader conformance.
 
+For static checks install the desktop requirements, `mypy==2.4.1` and `types-pyserial==3.5.0.20261122` in a test environment. Run `python -m mypy --strict --platform win32 src/frw` and repeat with `--platform linux`. Target selection does not replace running the software on the target OS. Neither development tool belongs in the installer.
+
 Run the browser contract tests with `node --test (Get-ChildItem tests/*.test.js).FullName` in PowerShell. `tests/test_receiver_metrics.py` checks the burst, timing and capacity boundaries. `tests/test_control.py` exercises authenticated local requests; `tests/test_desktop.py` covers keyboard, contact loss and recovery. See [Station pulse](docs/STATION-PULSE.md) for the shared contract.
 
 The complete development installation can run `python -m unittest discover -s tests -p "test_*.py"`. Some additional integration tests need the prepared runtime, synthetic I/Q recording and original INI fixture. Missing private build payloads are not included in the public source snapshot.

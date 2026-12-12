@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 import re
 import time
+from collections.abc import Iterable, Iterator, Sequence
 from typing import TypedDict
 
 
@@ -24,6 +25,32 @@ class ConflictAlert(TypedDict):
     partners: list[ConflictPartner]
     summary: str
 
+
+class ConflictAssessment(TypedDict):
+    alerts: dict[str, ConflictAlert]
+    assessed: int
+    unassessed: int
+    pairs: int
+
+
+_Vector = tuple[float, float, float]
+_Point = tuple[float, float]
+_Band = tuple[int, int, float, float, int, int]
+
+
+class _Plane(TypedDict):
+    icao: str
+    callsign: str
+    lat: float
+    lon: float
+    alt: float
+    speed: float
+    track: float
+    vr: float
+    _ecef: _Vector
+    _vel: _Vector
+    _xyz: _Vector
+
 _EARTH_NM = 3440.065
 _KNOTS_TO_NMPS = 1.0 / 3600.0
 # A generous upper bound for a received ground-speed observation. It is used
@@ -34,7 +61,7 @@ _CELL_NM = 42.0
 _ICAO = re.compile(r"^[0-9A-Fa-f]{6}$")
 
 
-def _limits(altitude_ft):
+def _limits(altitude_ft: float) -> _Band:
     """Return yellow/red horizon, horizontal radius, and vertical radius."""
     if altitude_ft < 5000:
         return (25, 15, .33, .20, 850, 600)
@@ -47,14 +74,18 @@ def _limits(altitude_ft):
     return (48, 35, 1.30, 1.10, 1200, 800)
 
 
-def _number(value):
+def _number(value: object) -> float | None:
     """Accept finite real observations, excluding bools and coercible strings."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if math.isfinite(value) else None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
-def _destination(latitude, longitude, track, distance_nm):
+def _destination(latitude: float, longitude: float, track: float, distance_nm: float) -> _Vector:
     """Advance position and tangent direction together along a great circle."""
     angular = distance_nm / _EARTH_NM
     lat, lon, bearing = map(math.radians, (latitude, longitude, track))
@@ -71,25 +102,27 @@ def _destination(latitude, longitude, track, distance_nm):
     return math.degrees(lat2), (math.degrees(lon2) + 180) % 360 - 180, track2
 
 
-def _prepare(icao, row, now):
+def _prepare(icao: object, row: object, now: float) -> _Plane | None:
     """Validate one complete row and align its measurements to evaluation time."""
     if not isinstance(icao, str) or not _ICAO.fullmatch(icao) or not isinstance(row, dict):
         return None
     times = row.get('field_times')
-    if not isinstance(times, dict):
+    if not isinstance(times, dict) or row.get('on_ground') is not False:
         return None
-    required = ('latitude', 'longitude', 'altitude_baro', 'groundspeed', 'track',
-                'baro_vertical_rate', 'on_ground')
-    values = {}
+    ground_stamp = _number(times.get('on_ground'))
+    if ground_stamp is None or not 0 <= now - ground_stamp <= 5:
+        return None
+    required = ('latitude', 'longitude', 'altitude_baro', 'groundspeed', 'track', 'baro_vertical_rate')
+    values: dict[str, float] = {}
     for field in required:
         stamp = _number(times.get(field))
-        value = row.get(field) if field == 'on_ground' else _number(row.get(field))
+        value = _number(row.get(field))
         if value is None or stamp is None or not 0 <= now - stamp <= 5:
             return None
         values[field] = value
 
     # A latitude/longitude pair is one observation and cannot be mixed across times.
-    if values['on_ground'] is not False or times['latitude'] != times['longitude']:
+    if times['latitude'] != times['longitude']:
         return None
     lat, lon = values['latitude'], values['longitude']
     alt, speed = values['altitude_baro'], values['groundspeed']
@@ -127,7 +160,7 @@ def _prepare(icao, row, now):
     }
 
 
-def _ecef(aircraft):
+def _ecef(aircraft: _Plane) -> _Vector:
     """Return the unit Earth-centered position vector for an aircraft."""
     cached = aircraft.get('_ecef')
     if cached is not None:
@@ -136,7 +169,7 @@ def _ecef(aircraft):
     return (math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat))
 
 
-def _vel_ecef(plane):
+def _vel_ecef(plane: _Plane) -> _Vector:
     cached = plane.get('_vel')
     if cached is not None:
         return cached
@@ -148,20 +181,20 @@ def _vel_ecef(plane):
     return (-ve * sin_lon - vn * sin_lat * cos_lon, ve * cos_lon - vn * sin_lat * sin_lon, vn * cos_lat)
 
 
-def _dot(a, b):
+def _dot(a: Sequence[float], b: Sequence[float]) -> float:
     return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
 
 
-def _cross(a, b):
+def _cross(a: _Vector, b: _Vector) -> _Vector:
     return (a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
 
 
-def _unit(v):
+def _unit(v: _Vector) -> _Vector | None:
     magnitude = math.sqrt(_dot(v, v))
     return (v[0] / magnitude, v[1] / magnitude, v[2] / magnitude) if magnitude > 1e-15 else None
 
 
-def _common_tangent(a, b):
+def _common_tangent(a: _Plane, b: _Plane) -> tuple[_Point, _Point]:
     """Project positions and local tangent velocities in a shared midpoint frame."""
     pa, pb = _ecef(a), _ecef(b)
     normal = _unit((pa[0] + pb[0], pa[1] + pb[1], pa[2] + pb[2]))
@@ -171,6 +204,7 @@ def _common_tangent(a, b):
     if east is None:  # At a pole, choose a stable tangent direction from aircraft A.
         east = _unit(_cross((0.0, 1.0, 0.0), normal)) or (1.0, 0.0, 0.0)
     north = _unit(_cross(normal, east))
+    assert north is not None
     dx = (pb[0] - pa[0]) * _EARTH_NM
     dy = (pb[1] - pa[1]) * _EARTH_NM
     dz = (pb[2] - pa[2]) * _EARTH_NM
@@ -182,7 +216,7 @@ def _common_tangent(a, b):
     )
 
 
-def _xyz_nm(plane):
+def _xyz_nm(plane: _Plane) -> _Vector:
     """Return Earth-centered coordinates in nautical miles."""
     cached = plane.get('_xyz')
     if cached is not None:
@@ -191,7 +225,7 @@ def _xyz_nm(plane):
     return (p[0] * _EARTH_NM, p[1] * _EARTH_NM, p[2] * _EARTH_NM)
 
 
-def _candidate_pairs(planes):
+def _candidate_pairs(planes: Sequence[_Plane]) -> Iterator[tuple[int, int]]:
     """Yield conservative nearby pairs from a 3-D ECEF spatial hash.
 
     Over the longest 48 second horizon, two bounded 1500 kt aircraft can
@@ -223,7 +257,8 @@ def _candidate_pairs(planes):
                             yield index, other_index
 
 
-def _entry_interval(relative_position, relative_velocity, radius, horizon):
+def _entry_interval(relative_position: _Point, relative_velocity: _Point, radius: float,
+                    horizon: float) -> tuple[float, float] | None:
     """Solve the time interval when linear horizontal range is within radius."""
     vx, vy = relative_velocity
     x, y = relative_position
@@ -241,13 +276,15 @@ def _entry_interval(relative_position, relative_velocity, radius, horizon):
     return (start, end) if start <= end else None
 
 
-def _volume_entry(a, b, limits, red=False, tangent=None):
+def _volume_entry(a: _Plane, b: _Plane, limits: _Band, red: bool = False,
+                  tangent: tuple[_Point, _Point] | None = None) -> tuple[float, float, float] | None:
     """Return protected-volume entry time and separation, or None."""
     horizon = limits[1] if red else limits[0]
     horizontal_radius = limits[3] if red else limits[2]
     vertical_radius = limits[5] if red else limits[4]
     initial_vertical = b['alt'] - a['alt']
     vertical_velocity = (b['vr'] - a['vr']) / 60.0
+    vertical: tuple[float, float] | None
     if abs(vertical_velocity) < 1e-12:
         vertical = (0.0, horizon) if abs(initial_vertical) <= vertical_radius else None
     else:
@@ -273,7 +310,8 @@ def _volume_entry(a, b, limits, red=False, tangent=None):
     return entry, math.hypot(x, y), vertical_separation
 
 
-def evaluate_conflicts(rows, now=None, enabled=True):
+def evaluate_conflicts(rows: Iterable[object], now: float | None = None,
+                       enabled: bool = True) -> ConflictAssessment:
     """Evaluate fresh rows and return deterministic pairwise conflict estimates.
 
     ``seconds`` is time until entry into the reported level's simultaneous
@@ -283,6 +321,7 @@ def evaluate_conflicts(rows, now=None, enabled=True):
     now = time.time() if now is None else _number(now)
     if now is None:
         now = math.nan
+    items: list[tuple[object, object]]
     if isinstance(rows, dict):
         items = list(rows.items())
     else:
@@ -291,15 +330,15 @@ def evaluate_conflicts(rows, now=None, enabled=True):
         except TypeError:
             items = [(None, None)]
 
-    prepared = []
-    seen = set()
+    prepared: list[_Plane] = []
+    seen: set[str] = set()
     for icao, row in items:
         plane = _prepare(icao, row, now) if math.isfinite(now) else None
         if plane is not None and plane['icao'] not in seen:
             seen.add(plane['icao'])
             prepared.append(plane)
-    result = {'alerts': {}, 'assessed': len(prepared),
-              'unassessed': len(items)-len(prepared), 'pairs': 0}
+    result: ConflictAssessment = {'alerts': {}, 'assessed': len(prepared),
+                                  'unassessed': len(items)-len(prepared), 'pairs': 0}
     if not enabled or not math.isfinite(now):
         result['unassessed'] = len(items) if not math.isfinite(now) else result['unassessed']
         result['assessed'] = 0 if not math.isfinite(now) else result['assessed']
@@ -338,5 +377,6 @@ def evaluate_conflicts(rows, now=None, enabled=True):
             for p in shown)
         if len(alert['partners']) > len(shown):
             alert['summary'] += f"; and {len(alert['partners'])-len(shown)} more"
-    result.update(alerts=alerts, pairs=pair_count)
+    result['alerts'] = alerts
+    result['pairs'] = pair_count
     return result

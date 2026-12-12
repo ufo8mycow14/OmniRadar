@@ -1,4 +1,4 @@
-# OmniRadar local API · 2.3.3
+# OmniRadar local API · 2.3.4
 
 The native UI calls `Controller.execute` directly. The optional headless server exposes the same operations on `127.0.0.1`. This is a local application interface, not a public tracking service. Use the port and bearer token for the running session only. Never put a token in a query string, diagnostic log or shared file. Do not forward the listener to another host. A token can control radios, reveal private data and shut down the process.
 
@@ -7,6 +7,10 @@ The native UI calls `Controller.execute` directly. The optional headless server 
 The browser sends `Authorization: Bearer <session token>`. Both Host and any Origin must match the local listener. Use GET for snapshots and POST for commands, with `Content-Type: application/json`, one Content-Length and a UTF-8 JSON object no larger than 131,072 bytes. Send `{}` for a command with no arguments. Duplicate fields, non-finite numbers and transfer encoding are rejected. Responses are non-cacheable. Inspect the content type before reading exports and diagnostics. Do not embed credentials or account data in saved request examples.
 
 Errors normally contain an `error` string. Expect 400 for invalid fields or framing, 401 for missing/expired authorisation, 403 for host/origin mismatches, 404 for missing resources, 408 for timeouts, 409 for conflicting state, 413 for oversized bodies, 415 for missing JSON media type and 500 for unexpected local failures. A successful HTTP result can still indicate an empty response, waiting state or provider cooldown. Check `message`, timestamps, source and status; never interpret an HTTP 200 as delivery confirmation.
+
+### Optional browser status format
+
+`GET /api/status` keeps the full per-field dictionaries by default. The built-in browser requests `X-OmniRadar-Fields: grouped-v1` to reduce repeated times and source labels on large maps. A local aircraft row may then replace `field_times`, `field_ages` and `field_sources` with `field_groups`. Each group is `[timestamp, age_seconds, source, [field_names]]`. Assign the first three values to each named field in the corresponding dictionaries. Rows without groups already use the normal format. Requests with an unknown preference, aircraft details, local desktop calls and other endpoints are unchanged. Concurrent reads share only an unfinished response of the same format; a write invalidates both formats.
 
 ## Route inventory
 

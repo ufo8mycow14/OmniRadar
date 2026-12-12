@@ -28,8 +28,26 @@ const descriptors={
 };
 const nullable=new Set(['latitude','longitude','altitude_ft']);
 function showNotice(message,error=false){statusPollError=null;const active=error?$('error'):$('notice');$(error?'notice':'error').hidden=true;active.textContent=message;active.hidden=false;}
+function expandStatusFields(status) {
+  for (const row of status.aircraft || []) {
+    if (!Array.isArray(row.field_groups)) continue;
+    row.field_times = Object.create(null);
+    row.field_ages = Object.create(null);
+    row.field_sources = Object.create(null);
+    for (const [stamp, age, source, names] of row.field_groups) {
+      for (const name of names) {
+        row.field_times[name] = stamp;
+        row.field_ages[name] = age;
+        row.field_sources[name] = source;
+      }
+    }
+    delete row.field_groups;
+  }
+}
 async function api(path, data, requestOptions = {}) {
   const options = {headers: {Authorization: 'Bearer ' + token}, signal: requestOptions.signal};
+  const grouped = path === 'status' && data === undefined;
+  if (grouped) options.headers['X-OmniRadar-Fields'] = 'grouped-v1';
   if (data !== undefined) {
     options.method = 'POST';
     options.headers['Content-Type'] = 'application/json';
@@ -44,6 +62,7 @@ async function api(path, data, requestOptions = {}) {
     error.status = response.status;
     throw error;
   }
+  if (grouped) expandStatusFields(value);
   return value;
 }
 async function action(fn,button){if(button)button.disabled=true;try{await fn();$('error').hidden=true;}catch(e){showNotice(e.message,true);}finally{if(button){button.disabled=false;if(button.id.startsWith('flarm-'))renderFlarm(flarmSettings);}if(button&&button.id==='planefinder-register')renderPlaneFinder();}}

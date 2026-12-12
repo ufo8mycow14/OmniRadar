@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import math
 import time
-from typing import TypeGuard
+from typing import Any, Sequence, TypeGuard
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QSize, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
 )
+
 from .receiver_hardware import planefinder_client_dashboard_url, status_for_input
 
 
@@ -26,14 +27,14 @@ def _safe_number(value: object) -> TypeGuard[float | int]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _format_rate(value):
+def _format_rate(value: object) -> str:
     if not _safe_number(value):
         return "Unavailable"
     return f"{value:,.1f}/s"
 
 
 class _MetricCard(QFrame):
-    def __init__(self, title, value="Waiting for receiver data", parent=None):
+    def __init__(self, title: str, value: str = "Waiting for receiver data", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("receiverMetricCard")
         self.setFrameShape(QFrame.Shape.StyledPanel)
@@ -55,18 +56,18 @@ class _MetricCard(QFrame):
 class TrafficHistoryChart(QWidget):
     """Two readable 24-hour traffic traces backed by sampled receiver history."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.samples = []
+        self.samples: list[dict[str, Any]] = []
         self.setMinimumHeight(326)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setAccessibleName("24-hour receiver traffic chart")
         self.setAccessibleDescription("Waiting for measured 24-hour aircraft, Mode S, Mode A/C and message-volume history.")
 
-    def sizeHint(self):
+    def sizeHint(self) -> QSize:
         return QSize(540, 326)
 
-    def set_samples(self, samples):
+    def set_samples(self, samples: Sequence[dict[str, Any]]) -> None:
         now = time.time()
         valid = []
         for sample in samples or []:
@@ -90,11 +91,11 @@ class TrafficHistoryChart(QWidget):
         self.update()
 
     @staticmethod
-    def _value(sample, key):
+    def _value(sample: dict[str, Any], key: str) -> float | None:
         value = sample.get(key)
         return float(value) if _safe_number(value) and value >= 0 else None
 
-    def paintEvent(self, _event):
+    def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor(_PANEL))
@@ -128,7 +129,8 @@ class TrafficHistoryChart(QWidget):
         painter.end()
 
     @staticmethod
-    def _draw_series(painter, rect, points, label, color):
+    def _draw_series(painter: QPainter, rect: QRectF, points: list[tuple[float, float, float]], label: str,
+                     color: str) -> None:
         painter.setPen(QPen(QColor(_GRID), 1))
         painter.drawLine(QPointF(rect.left(), rect.bottom()), QPointF(rect.right(), rect.bottom()))
         painter.drawLine(QPointF(rect.left(), rect.top()), QPointF(rect.left(), rect.bottom()))
@@ -164,9 +166,9 @@ class NativeReceiverPerformance(QWidget):
     a measured value for that receiver.
     """
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.status = None
+        self.status: dict[str, Any] | None = None
         self.setObjectName("nativeReceiverPerformance")
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 16, 18, 18)
@@ -300,7 +302,7 @@ class NativeReceiverPerformance(QWidget):
         root.addStretch(1)
         self._set_unavailable()
 
-    def _set_unavailable(self):
+    def _set_unavailable(self) -> None:
         for card in self.metrics:
             card.value.setText("Waiting for receiver data")
         self.df_table.setRowCount(0)
@@ -312,7 +314,7 @@ class NativeReceiverPerformance(QWidget):
             field.setText("Not reported by this receiver")
 
     @staticmethod
-    def _rate(quality, count_key, rate_key):
+    def _rate(quality: dict[str, Any], count_key: str, rate_key: str) -> str:
         rates = quality.get("message_rates")
         if isinstance(rates, dict):
             rate = rates.get(count_key)
@@ -330,7 +332,7 @@ class NativeReceiverPerformance(QWidget):
             return _format_rate(count / min(seconds, 60))
         return "Unavailable"
 
-    def _set_df_counts(self, quality):
+    def _set_df_counts(self, quality: dict[str, Any]) -> None:
         counts = quality.get("df_counts_60s") or quality.get("df_counts")
         if not isinstance(counts, dict) or not counts:
             self.df_table.setRowCount(0)
@@ -357,7 +359,7 @@ class NativeReceiverPerformance(QWidget):
                 self.df_table.setItem(index, column, item)
         self.df_note.setText(f"{total:,} classified messages in the current sample.")
 
-    def _set_history(self, history):
+    def _set_history(self, history: object) -> None:
         history_status = history if isinstance(history, dict) else {}
         if isinstance(history, dict):
             history = history.get("points")
@@ -377,7 +379,7 @@ class NativeReceiverPerformance(QWidget):
         if not valid:
             self.traffic_text.setText("No traffic measurements are available in this period.")
             return
-        def volume_summary(key, label, unit):
+        def volume_summary(key: str, label: str, unit: str) -> str:
             values = [sample[key] for sample in valid if _safe_number(sample.get(key))]
             if not values:
                 return f"{label}: unavailable"
@@ -396,7 +398,7 @@ class NativeReceiverPerformance(QWidget):
         )
 
     @staticmethod
-    def _health_value(data, key):
+    def _health_value(data: dict[str, Any], key: str) -> str:
         value = data.get(key)
         if isinstance(value, dict):
             text = value.get("value")
@@ -410,7 +412,7 @@ class NativeReceiverPerformance(QWidget):
             return str(value)
         return "Not reported by this receiver"
 
-    def open_client_dashboard(self):
+    def open_client_dashboard(self) -> None:
         try:
             url = planefinder_client_dashboard_url(self.dashboard_host.text())
         except ValueError as error:
@@ -422,7 +424,7 @@ class NativeReceiverPerformance(QWidget):
         else:
             self.dashboard_status.setText(f"Could not open {url}. Check that a browser is available.")
 
-    def set_history(self, result):
+    def set_history(self, result: dict[str, Any] | None) -> None:
         """Apply the 24-hour response only when the history request completes."""
         if not isinstance(result, dict):
             self._set_history({"error": "Invalid receiver history response."})
@@ -440,7 +442,7 @@ class NativeReceiverPerformance(QWidget):
             return
         self._set_history(result)
 
-    def update_status(self, status):
+    def update_status(self, status: dict[str, Any]) -> None:
         if not isinstance(status, dict):
             self.status = None
             self.state_label.setText("Waiting for receiver status…")

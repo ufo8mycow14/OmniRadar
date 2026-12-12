@@ -1,5 +1,6 @@
 """Native filters, alert rules, statistics and storage controls."""
 from __future__ import annotations
+
 import copy
 import csv
 import datetime as dt
@@ -7,37 +8,42 @@ import json
 import math
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Sequence
+
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
-    QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QPushButton, QScrollArea, QSpinBox, QDoubleSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QToolTip)
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QShowEvent
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+    QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
+    QToolTip, QVBoxLayout, QWidget,
+)
+
 from .airport_paths import AirportEntry, load_airport_catalog
-from .features import FEATURE_DEFAULT, FILTER_DEFAULT, validate_filter, validate_features
+from .features import FEATURE_DEFAULT, FILTER_DEFAULT, validate_features, validate_filter
 from .native_settings import fit_dialog
 CHANNEL_NAMES={'in_app':'In-app','sound':'Sound','desktop':'Desktop','email':'Email','webhook':'Webhook / phone'}
 
-def label(text):
+def label(text: str) -> QLabel:
     result = QLabel(text)
     result.setTextFormat(Qt.TextFormat.PlainText)
     result.setWordWrap(True)
     return result
 
-def button(text, callback):
+def button(text: str, callback: Callable[..., object]) -> QPushButton:
     result = QPushButton(text)
     result.clicked.connect(lambda checked=False: callback())
     return result
 
-def clock(timestamp):
+def clock(timestamp: float | None) -> str:
     return dt.datetime.fromtimestamp(timestamp).astimezone().strftime('%d %b %H:%M:%S') if timestamp else '—'
 
-def display(value):
+def display(value: object) -> str:
     if value is None:
         return '—'
     return f'{value:,.1f}'.rstrip('0').rstrip('.') if isinstance(value, float) else str(value)
 
-def table(headers):
+def table(headers: Sequence[str]) -> QTableWidget:
     result = QTableWidget(0, len(headers))
     result.setHorizontalHeaderLabels(headers)
     result.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -49,7 +55,7 @@ def table(headers):
     result.setAlternatingRowColors(True)
     return result
 
-def _format_extra_json(raw):
+def _format_extra_json(raw: object) -> str:
     if not raw:
         return '—'
     try:
@@ -72,7 +78,7 @@ _EMERGENCY_NAMES = (
     'No comms', 'Unlawful interference', 'Downed aircraft', 'Reserved',
 )
 
-def fill_table(target, rows, fields):
+def fill_table(target: QTableWidget, rows: Sequence[dict[str, Any]], fields: Sequence[str]) -> None:
     selected = target.currentRow()
     header = target.horizontalHeader()
     modes = [header.sectionResizeMode(i) for i in range(target.columnCount())]
@@ -119,7 +125,7 @@ def fill_table(target, rows, fields):
         target.setSortingEnabled(sorting)
         target.setUpdatesEnabled(updates)
 
-def describe(criteria):
+def describe(criteria: dict[str, Any]) -> str:
     parts = []
     for key, title in [('callsigns', 'Callsign'), ('icaos', 'ICAO'), ('squawks', 'Squawk'), ('category', 'Emitter')]:
         if criteria.get(key):
@@ -141,25 +147,41 @@ class FeatureModel(QObject):
     notice = Signal(str, bool)
     localTest = Signal()
 
-    def __init__(self, invoke, parent=None):
+    def __init__(self, invoke: Callable[..., None], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.invoke = invoke
         self.value = copy.deepcopy(FEATURE_DEFAULT)
-        self.stored = {}
+        self.stored: dict[str, bool] = {}
         self.pending = False
         self.loaded = False
 
-    def load(self):
-        def done(data, error=None):
+    def _accept_preferences(self, data: dict[str, Any] | None) -> bool:
+        settings = data.get('settings') if isinstance(data, dict) else None
+        stored = data.get('stored_secrets') if isinstance(data, dict) else None
+        if (not isinstance(settings, dict) or not isinstance(stored, dict)
+                or not all(isinstance(key, str) and isinstance(value, bool) for key, value in stored.items())):
+            self.notice.emit('Invalid preferences response. Existing preferences retained.', True)
+            return False
+        try:
+            self.value = validate_features(settings)
+        except (ValueError, KeyError, TypeError) as error:
+            self.notice.emit('Invalid preferences: ' + str(error), True)
+            return False
+        self.stored = dict(stored)
+        self.loaded = True
+        self.changed.emit(copy.deepcopy(self.value))
+        return True
+
+    def load(self) -> None:
+        def done(data: dict[str, Any] | None, error: Exception | None = None) -> None:
             if error:
                 self.notice.emit('Feature preferences unavailable: '+str(error), True)
                 return
-            self.value, self.stored = data['settings'], data['stored_secrets']
-            self.loaded = True
-            self.changed.emit(copy.deepcopy(self.value))
+            self._accept_preferences(data)
         self.invoke('/api/features', None, done)
 
-    def save(self, updates, secrets=None, on_saved=None):
+    def save(self, updates: dict[str, Any], secrets: dict[str, str] | None = None,
+             on_saved: Callable[[], None] | None = None) -> None:
         if self.pending or not self.loaded:
             self.notice.emit('Wait for the current preferences operation to finish.', True)
             return
@@ -171,13 +193,13 @@ class FeatureModel(QObject):
             self.notice.emit(str(error), True)
             return
         self.pending = True
-        def done(data, error=None):
+        def done(data: dict[str, Any] | None, error: Exception | None = None) -> None:
             self.pending = False
             if error:
                 self.notice.emit('Could not save preferences: '+str(error), True)
                 return
-            self.value, self.stored = data['settings'], data['stored_secrets']
-            self.changed.emit(copy.deepcopy(self.value))
+            if not self._accept_preferences(data):
+                return
             if on_saved:
                 on_saved()
             self.notice.emit('Preferences saved. Reception and uploading continue independently of display filters.', False)
@@ -187,7 +209,8 @@ class FeatureModel(QObject):
         self.invoke('/api/features', payload, done)
 
 class FilterEditor(QWidget):
-    def __init__(self, criteria=None, parent=None, *, include_display_sources=True):
+    def __init__(self, criteria: dict[str, Any] | None = None, parent: QWidget | None = None, *,
+                 include_display_sources: bool = True) -> None:
         super().__init__(parent)
         self.controls: dict[str, QCheckBox | QComboBox | QLineEdit] = {}
         control: QCheckBox | QComboBox | QLineEdit
@@ -227,17 +250,17 @@ class FilterEditor(QWidget):
         form.addRow(label('All chosen fields must match. Comma-separated codes match any listed value. Missing or expired measurements do not match numeric limits. Airline, registration, model, route and aircraft age are unavailable from the receiver.'))
         self.set_value(criteria or FILTER_DEFAULT)
 
-    def set_value(self, criteria):
+    def set_value(self, criteria: dict[str, Any]) -> None:
         for key, control in self.controls.items():
             value=criteria.get(key,FILTER_DEFAULT[key])
             if isinstance(control,QComboBox):
                 control.setCurrentIndex(control.findData(value))
             elif isinstance(control,QCheckBox):
-                control.setChecked(value)
+                control.setChecked(bool(value))
             else:
                 control.setText('' if value is None else str(value))
 
-    def value(self):
+    def value(self) -> dict[str, Any]:
         result={}
         value: str | bool | float | None
         for key, control in self.controls.items():
@@ -253,7 +276,7 @@ class FilterEditor(QWidget):
         return validate_filter(result)
 
 class FilterDialog(QDialog):
-    def __init__(self, model, parent=None):
+    def __init__(self, model: FeatureModel, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle('Airspace display filters')
         self.model=model
@@ -280,7 +303,7 @@ class FilterDialog(QDialog):
         layout.addWidget(buttons)
         fit_dialog(self, 660, 780)
 
-    def apply(self):
+    def apply(self) -> None:
         try:
             criteria=self.editor.value()
         except ValueError as error:
@@ -292,14 +315,14 @@ class FilterDialog(QDialog):
         self.model.save({'filter':criteria,'filter_enabled':True,'presets':presets})
         self.accept()
 
-    def remove_preset(self):
+    def remove_preset(self) -> None:
         name=self.saved_presets.currentData()
         if name:
             self.model.save({'presets':[p for p in self.model.value['presets'] if p['name']!=name]})
             self.saved_presets.removeItem(self.saved_presets.currentIndex())
 
 class RuleDialog(QDialog):
-    def __init__(self, rule=None, icao='', parent=None):
+    def __init__(self, rule: dict[str, Any] | None = None, icao: str = '', parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle('Aircraft alert rule')
         self.rule=copy.deepcopy(rule or {'id':uuid.uuid4().hex,'name':'Aircraft watch','enabled':True,
@@ -329,7 +352,7 @@ class RuleDialog(QDialog):
         controls.accepted.connect(self.save);controls.rejected.connect(self.reject);layout.addWidget(controls)
         fit_dialog(self, 720, 860)
 
-    def save(self):
+    def save(self) -> None:
         try:
             self.rule.update(name=self.name.text().strip(),enabled=self.enabled.isChecked(),filter=self.editor.value(),
                 channels=[key for key,c in self.channels.items() if c.isChecked()],cooldown_seconds=self.cooldown.value(),include_playback=self.playback.isChecked())
@@ -339,7 +362,7 @@ class RuleDialog(QDialog):
         self.accept()
 
 class AlertsPage(QScrollArea):
-    def __init__(self,model,open_settings,parent=None):
+    def __init__(self,model: FeatureModel,open_settings: Callable[..., None],parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.model=model
         self.setWidgetResizable(True)
@@ -370,15 +393,15 @@ class AlertsPage(QScrollArea):
         self.message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.message)
         self.health=label('');layout.addWidget(self.health)
-        self.events=[]
+        self.events: list[dict[str, Any]] = []
         model.changed.connect(self.update_config)
 
-    def update_config(self,config):
+    def update_config(self,config: dict[str, Any]) -> None:
         self.master.setChecked(config['alerts_enabled'])
         rows=[dict(enabled='On' if r['enabled'] else 'Off',name=r['name'],matches=describe(r['filter']),channels=', '.join(CHANNEL_NAMES[c] for c in r['channels']),cooldown=f"{r['cooldown_seconds']} s") for r in config['rules']]
         fill_table(self.rules,rows,['enabled','name','matches','channels','cooldown'])
 
-    def update_status(self,status):
+    def update_status(self,status: dict[str, Any]) -> None:
         health=status.get('activity') or {}
         events=list(reversed(health.get('events',[])))
         if events!=self.events:
@@ -390,17 +413,17 @@ class AlertsPage(QScrollArea):
                 self.recent.selectRow(0)
         self.health.setText(' · '.join(filter(None,[health.get('error',''),f"History reports dropped: {health.get('dropped_reports',0)}",f"Rate-limited alerts: {health.get('suppressed_alerts',0)}",f"Delivery queue drops: {health.get('delivery_dropped',0)}"])))
 
-    def show_event(self):
+    def show_event(self) -> None:
         index=self.recent.currentRow()
         if 0<=index<len(self.events):
             self.message.setText(self.events[index]['body']+'\n'+self.events[index]['delivery'])
 
-    def add(self,icao=''):
+    def add(self,icao: str = '') -> None:
         dialog=RuleDialog(icao=icao,parent=self)
         if dialog.exec()==QDialog.DialogCode.Accepted:
             self.model.save({'rules':self.model.value['rules']+[dialog.rule]})
 
-    def edit(self):
+    def edit(self) -> None:
         index=self.rules.currentRow()
         if not 0<=index<len(self.model.value['rules']):
             return
@@ -409,33 +432,33 @@ class AlertsPage(QScrollArea):
             rules=copy.deepcopy(self.model.value['rules']);rules[index]=dialog.rule
             self.model.save({'rules':rules})
 
-    def remove(self):
+    def remove(self) -> None:
         index=self.rules.currentRow()
         if 0<=index<len(self.model.value['rules']):
             rules=copy.deepcopy(self.model.value['rules']);rules.pop(index)
             self.model.save({'rules':rules})
 
-    def emergency(self):
+    def emergency(self) -> None:
         rule={'id':uuid.uuid4().hex,'name':'Emergency broadcast','enabled':True,
               'filter':{**FILTER_DEFAULT,'emergency':True},'channels':['in_app','sound','desktop'],
               'cooldown_seconds':900,'include_playback':False}
         self.model.save({'rules':self.model.value['rules']+[rule]})
 
 class BarChart(QWidget):
-    def __init__(self,title,unit,parent=None):
+    def __init__(self,title: str,unit: str,parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.title,self.unit=title,unit
-        self.points=[]
+        self.points: list[tuple[str, float]] = []
         self.setMinimumHeight(200)
         self.setMouseTracking(True)
         self.setAccessibleName(title)
 
-    def set_points(self,points):
+    def set_points(self,points: list[tuple[str, float]]) -> None:
         self.points=points
         self.setAccessibleDescription(self.unit+'. '+('; '.join(f'{x}: {v:g}' for x,v in points) if points else 'No stored observations in this period.'))
         self.update()
 
-    def paintEvent(self,event):
+    def paintEvent(self,event: QPaintEvent) -> None:
         painter=QPainter(self);painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(),QColor('#172b3b'))
         painter.setPen(QColor('#e8edf4'));painter.drawText(14,24,self.title+' · '+self.unit)
@@ -459,16 +482,19 @@ class BarChart(QWidget):
             if i%(1 if len(self.points)<=8 else math.ceil(len(self.points)/6))==0:
                 painter.drawText(int(left+i*stride),top+height+22,name[:10])
 
-    def mouseMoveEvent(self,event):
+    def mouseMoveEvent(self,event: QMouseEvent) -> None:
         if self.points and 55<=event.position().x()<self.width()-20:
             index=min(len(self.points)-1,int((event.position().x()-55)/(self.width()-75)*len(self.points)))
             name,value=self.points[index]
             QToolTip.showText(event.globalPosition().toPoint(),f'{name}: {value:,.1f} {self.unit}',self)
 
 class StatisticsPage(QWidget):
-    def __init__(self,model,parent=None):
+    def __init__(self,model: FeatureModel,parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.model=model;self.report={};self.pending=False;self.closed=False
+        self.model = model
+        self.report: dict[str, Any] = {}
+        self.pending = False
+        self.closed = False
         layout=QVBoxLayout(self)
         row=QHBoxLayout()
         self.period=QComboBox()
@@ -494,7 +520,9 @@ class StatisticsPage(QWidget):
         for column, tip in enumerate(['Latest reception of this callsign across aircraft. ≈ means the last associated encounter before exact callsign recording began.',
                                      'Local calendar days since that callsign was seen; 0 means today.',
                                      'Distinct encounters for this ICAO24 in all retained history for the selected source. A gap of at least 20 minutes starts another.'], 2):
-            self.encounters.horizontalHeaderItem(column).setToolTip(tip)
+            header = self.encounters.horizontalHeaderItem(column)
+            if header is not None:
+                header.setToolTip(tip)
         self.tabs.addTab(self.encounters,'Aircraft encounters')
         airportbody=QWidget();airportlayout=QVBoxLayout(airportbody)
         airportlayout.addWidget(label('Aircraft encounters observed within each configured airport radius. These counts do not establish origin, destination, arrival or departure. Add airports worldwide with their coordinates below.'))
@@ -526,26 +554,27 @@ class StatisticsPage(QWidget):
         self.timer=QTimer(self);self.timer.setInterval(5000);self.timer.timeout.connect(self.refresh);self.timer.start()
         model.changed.connect(lambda _:self.refresh())
 
-    def showEvent(self,event):
+    def showEvent(self,event: QShowEvent) -> None:
         super().showEvent(event);self.refresh()
 
-    def refresh(self):
+    def refresh(self) -> None:
         if self.closed or self.pending or not self.isVisible():
             return
         self.pending=True
         hours,mode=self.period.currentData(),self.mode.currentData()
-        def done(data,error=None):
+        def done(data: dict[str, Any] | None,error: Exception | None = None) -> None:
             self.pending=False
             if self.closed:
                 return
-            if error:
-                self.status.setText('History unavailable: '+str(error));return
+            if error or not isinstance(data, dict):
+                self.status.setText('History unavailable: ' + str(error or 'invalid response'))
+                return
             if hours!=self.period.currentData() or mode!=self.mode.currentData():
                 self.refresh();return
             self.report=data;self._render_report()
         self.model.invoke(f'/api/statistics?hours={hours}&mode={mode}',None,done)
 
-    def _filtered_samples(self):
+    def _filtered_samples(self) -> list[dict[str, Any]]:
         rows = self.report.get('samples') or []
         needle = self.sample_filter.text().strip().casefold()
         if not needle:
@@ -555,14 +584,14 @@ class StatisticsPage(QWidget):
             if any(needle in str(row.get(k) or '').casefold() for k in ('icao', 'callsign', 'squawk', 'category', 'data_source', 'extra_json'))
         ]
 
-    def _render_samples(self):
+    def _render_samples(self) -> None:
         fill_table(
             self.samples,
             self._filtered_samples(),
             ['t','icao','callsign','lat','lon','alt','alt_source','alt_gnss','speed','track','vr','squawk','on_ground','category','signal_dbfs','corrected_bits','ias','tas','mach','heading','roll','selected_alt','pressure_hpa','data_source','extra_json'],
         )
 
-    def _render_report(self):
+    def _render_report(self) -> None:
         report=self.report;summary=report['summary'];health=report.get('health') or {}
         self.cards.setText(f"{summary['messages']:,} decoded messages     {summary['aircraft']:,} aircraft     {summary['encounters']:,} encounters     {summary.get('samples',0):,} samples")
         rf_parts = []
@@ -590,14 +619,14 @@ class StatisticsPage(QWidget):
         self._render_samples()
         fill_table(self.quality_table,report.get('quality') or [],['t','mode_s','accepted','rejected','mode_ac','accepted_rate','clean_rate','mean_dbfs','strong_pct','corrected_pct','crc_fail','untrusted_icao','position_rejected'])
 
-    def add_airport(self):
+    def add_airport(self) -> None:
         dialog=AirportDialog(parent=self)
         if dialog.exec()==QDialog.DialogCode.Accepted and dialog.airport is not None:
             code = dialog.airport['code']
             airports=[airport for airport in self.model.value['airports'] if airport['code'] != code]+[dialog.airport]
             self.model.save({'airports':airports})
 
-    def export(self):
+    def export(self) -> None:
         kind=['traffic','encounters','airports','alerts','samples','quality'][self.tabs.currentIndex()]
         rows=self._filtered_samples() if kind=='samples' else self.report.get(kind,[])
         if not rows:
@@ -627,7 +656,7 @@ def _load_airport_catalog() -> tuple[list[AirportEntry], tuple[str, ...]]:
 
 
 class AirportDialog(QDialog):
-    def __init__(self,airport=None,parent=None):
+    def __init__(self,airport: dict[str, Any] | None = None,parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle('Airport proximity reference')
         layout=QVBoxLayout(self);self.fields={};form=QFormLayout()
@@ -653,7 +682,7 @@ class AirportDialog(QDialog):
         self.airport=None
         fit_dialog(self, 620, 480)
 
-    def search_airports(self,query):
+    def search_airports(self,query: str) -> None:
         self.results.clear()
         query=query.casefold().strip()
         if len(query)<2:
@@ -673,16 +702,16 @@ class AirportDialog(QDialog):
         if found:
             self.results.addItems([airport['code']+' · '+airport['name'] for airport in found])
 
-    def choose(self,item):
+    def choose(self,item: QListWidgetItem) -> None:
         airport=self.found[self.results.row(item)]
         for key in ('code','name','latitude','longitude'):
             self.fields[key].setText(str(airport[key]))
 
-    def choose_and_save(self,item):
+    def choose_and_save(self,item: QListWidgetItem) -> None:
         self.choose(item)
         self.save()
 
-    def save(self):
+    def save(self) -> None:
         try:
             value: dict[str, str | float] = {key:control.text().strip() for key,control in self.fields.items()}
             for key in ('latitude','longitude','radius_nm'):
@@ -693,9 +722,11 @@ class AirportDialog(QDialog):
         self.accept()
 
 class FeaturePreferences(QScrollArea):
-    def __init__(self,model,parent=None):
+    def __init__(self,model: FeatureModel,parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.model=model;self.initialized=False;self._loaded_config=None
+        self.model = model
+        self.initialized = False
+        self._loaded_config: dict[str, Any] | None = None
         self.fields: dict[str, QLineEdit | QSpinBox] = {}
         self.secrets: dict[str, QLineEdit] = {}
         control: QCheckBox | QSpinBox | QLineEdit
@@ -781,7 +812,7 @@ class FeaturePreferences(QScrollArea):
         layout.addWidget(airportbox);layout.addStretch(1)
         model.changed.connect(self.update_config)
 
-    def _populate_controls(self,config):
+    def _populate_controls(self,config: dict[str, Any]) -> None:
         self.history.setChecked(config['history_enabled'])
         for key,control in self.fields.items():
             value=config.get(key,config['delivery'].get(key))
@@ -804,7 +835,7 @@ class FeaturePreferences(QScrollArea):
         self.tls.setCurrentIndex(self.tls.findData(config['delivery']['smtp_tls']));self.webkind.setCurrentIndex(self.webkind.findData(config['delivery']['webhook_kind']))
         self._loaded_config=copy.deepcopy(config)
 
-    def _matches_config(self,config):
+    def _matches_config(self,config: dict[str, Any]) -> bool:
         if not config:
             return False
         display = self.current_display()
@@ -822,7 +853,7 @@ class FeaturePreferences(QScrollArea):
                     self.webkind.currentData() != config['delivery']['webhook_kind'] or
                     self.clear_secrets.isChecked() or any(control.text() for control in self.secrets.values()))
 
-    def update_config(self,config):
+    def update_config(self,config: dict[str, Any]) -> None:
         if not self.initialized or self._loaded_config is None or self._matches_config(self._loaded_config):
             self.initialized=True
             self._populate_controls(config)
@@ -831,7 +862,7 @@ class FeaturePreferences(QScrollArea):
         fill_table(self.airport_table,config['airports'],['code','name','latitude','longitude','radius_nm'])
         self.secret_state.setText('Stored protected alert credentials: '+(', '.join(key.replace('_',' ') for key,value in self.model.stored.items() if value) or 'none'))
 
-    def save(self):
+    def save(self) -> None:
         changes: dict[str, Any] = {key:(control.value() if isinstance(control,QSpinBox) else control.text().strip())
                                    for key,control in self.fields.items() if key in FEATURE_DEFAULT}
         changes['history_enabled']=self.history.isChecked()
@@ -845,13 +876,13 @@ class FeaturePreferences(QScrollArea):
             secrets={key:'' for key in self.secrets}
             changes['delivery']['email_enabled']=False
             changes['delivery']['webhook_enabled']=False
-        def saved():
+        def saved() -> None:
             for control in self.secrets.values():control.clear()
             self.clear_secrets.setChecked(False)
             self._populate_controls(self.model.value)
         self.model.save(changes,secrets or None,on_saved=saved)
 
-    def current_display(self):
+    def current_display(self) -> dict[str, Any]:
         display={'units':self.display_units.currentData(),'map_style':'road',
                  'map_labels':self.display_labels.currentData(),
                  'map_label_fields':[key for key,control in self.label_fields.items() if control.isChecked()],
@@ -865,13 +896,13 @@ class FeaturePreferences(QScrollArea):
                  'magnetic_variation':self.display_variation.value()}
         return display
 
-    def has_unsaved_changes(self):
+    def has_unsaved_changes(self) -> bool:
         if not self.initialized:
             return False
         return not self._matches_config(self.model.value)
 
-    def save_display(self):
-        def saved():
+    def save_display(self) -> None:
+        def saved() -> None:
             display=self.model.value['display']
             self.display_units.setCurrentIndex(max(0,self.display_units.findData(display.get('units','aviation'))))
             self.display_labels.setCurrentIndex(max(0,self.display_labels.findData(display.get('map_labels','callsign'))))
@@ -883,27 +914,28 @@ class FeaturePreferences(QScrollArea):
                 self._loaded_config['display']=copy.deepcopy(display)
         self.model.save({'display':self.current_display()},on_saved=saved)
 
-    def external_test(self):
+    def external_test(self) -> None:
         self.feedback.setText('Sending a labelled external test using saved delivery settings…')
-        def done(result,error=None):
-            self.feedback.setText(str(error) if error else result['delivery'])
+        def done(result: dict[str, Any] | None,error: Exception | None = None) -> None:
+            delivery = result.get('delivery') if isinstance(result, dict) else None
+            self.feedback.setText(str(error or delivery or 'No delivery status received.'))
         self.model.invoke('/api/alerts/test',{},done)
 
-    def add_airport(self):
+    def add_airport(self) -> None:
         dialog=AirportDialog(parent=self)
         if dialog.exec()==QDialog.DialogCode.Accepted and dialog.airport is not None:
             code = dialog.airport['code']
             airports = [airport for airport in self.model.value['airports'] if airport['code'] != code]
             self.model.save({'airports': airports + [dialog.airport]})
 
-    def edit_airport(self):
+    def edit_airport(self) -> None:
         index=self.airport_table.currentRow()
         if 0<=index<len(self.model.value['airports']):
             dialog=AirportDialog(self.model.value['airports'][index],self)
             if dialog.exec()==QDialog.DialogCode.Accepted and dialog.airport is not None:
                 airports=copy.deepcopy(self.model.value['airports']);airports[index]=dialog.airport;self.model.save({'airports':airports})
 
-    def remove_airport(self):
+    def remove_airport(self) -> None:
         index=self.airport_table.currentRow()
         if 0<=index<len(self.model.value['airports']):
             airports=copy.deepcopy(self.model.value['airports']);airports.pop(index);self.model.save({'airports':airports})

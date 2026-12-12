@@ -1,5 +1,12 @@
 # Changes
 
+## 2.3.4 — Radar preferences and browser performance · 13 December 2026
+
+- **fix(desktop):** Recover from damaged workspace settings with ATC Radar for air traffic and Marine Radar for Sea. Report a missing ship update without changing views. Keep the last valid preferences after incomplete responses.
+- **perf(status):** Group repeated aircraft observation times, ages and sources for the browser. Keep the existing local API response by default and isolate overlapping requests across settings changes.
+- **fix(receiver):** Reject conflicting tuner assignments, incomplete receiver snapshots and invalid readings. Handle closing streams, unavailable registration input and malformed ACARS timestamps without losing later reports.
+- **refactor:** Type the receiver, controller and desktop panels. Check both Windows and Linux targets, and keep platform-specific startup options out of non-Windows launches.
+
 ## 2.3.3 — Marine weather on the map · 12 December 2026
 
 - **feat(wx):** Show the latest local AIS weather, tide or sensor summary at the bottom of the map. Show the transmitting MMSI, channel, receipt time and connection state. Keep the one-hour card separate from the scrolling message history, aircraft weather and external feeds.

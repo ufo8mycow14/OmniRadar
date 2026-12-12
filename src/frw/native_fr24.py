@@ -1,16 +1,24 @@
 """Native preferences for the Flightradar24 live-data display API."""
+from __future__ import annotations
+
+from typing import Any, Callable, Iterable
+
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                              QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
-                              QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
+    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+)
+
 from .config import ConfigError
+from .fr24_api import Fr24Overlay
 from .native_settings import fit_dialog
 
 
 class Fr24Dialog(QDialog):
     """Edit API display settings without exposing a stored token."""
 
-    def __init__(self, overlay, parent=None, *, bounds_provider=None):
+    def __init__(self, overlay: Fr24Overlay, parent: QWidget | None = None, *,
+                 bounds_provider: Callable[[], Iterable[float]] | None = None) -> None:
         super().__init__(parent)
         self.overlay = overlay
         self._bounds_provider = bounds_provider
@@ -150,15 +158,15 @@ class Fr24Dialog(QDialog):
         outer.addWidget(buttons)
         fit_dialog(self, 760, 800)
 
-    def _set_enabled(self, enabled):
+    def _set_enabled(self, enabled: bool) -> None:
         self.endpoint.setEnabled(enabled)
         self._set_bounds_enabled(self.use_bounds.isChecked())
 
-    def _set_bounds_enabled(self, enabled):
+    def _set_bounds_enabled(self, enabled: bool) -> None:
         for control in self.bounds.values():
             control.setEnabled(bool(enabled))
 
-    def _use_current_map_bounds(self):
+    def _use_current_map_bounds(self) -> None:
         if not callable(self._bounds_provider):
             return
         north, south, west, east = self._bounds_provider()
@@ -166,10 +174,10 @@ class Fr24Dialog(QDialog):
         for key, val in (('north', north), ('south', south), ('west', west), ('east', east)):
             self.bounds[key].setValue(float(val))
 
-    def _update_request_rate(self):
+    def _update_request_rate(self) -> None:
         self.request_rate.setText(f"Up to {3600 / self.interval.value():.1f} requests per hour while enabled")
 
-    def _update_credit_estimate(self):
+    def _update_credit_estimate(self) -> None:
         credits_per_aircraft = 6 if self.endpoint.currentData() == 'light' else 8
         per_hour = self.limit.value() * credits_per_aircraft * 3600 / self.interval.value()
         self.credit_estimate.setText(
@@ -178,7 +186,7 @@ class Fr24Dialog(QDialog):
             'Indicative estimate; actual usage depends on returned aircraft and current API terms.'
         )
 
-    def accept(self):
+    def accept(self) -> None:
         settings = self.preferences()
         current = self.overlay.preferences()
         comparable = {key: value for key, value in current.items() if key != 'has_token'}
@@ -199,7 +207,7 @@ class Fr24Dialog(QDialog):
         self.token_status.setText('API preferences saved.')
         super().accept()
 
-    def _remove_saved_token(self):
+    def _remove_saved_token(self) -> None:
         self.remove_token = True
         self._has_token = False
         self.enabled.setChecked(False)
@@ -207,7 +215,7 @@ class Fr24Dialog(QDialog):
         self.token_status.setText('Saved token will be removed and the API overlay disabled when you save.')
         self.remove_token_button.setEnabled(False)
 
-    def preferences(self):
+    def preferences(self) -> dict[str, Any]:
         """Return non-secret settings, suitable for the settings file."""
         return {
             'enabled': self.enabled.isChecked(),
@@ -221,7 +229,7 @@ class Fr24Dialog(QDialog):
             'has_token': self._has_token,
         }
 
-    def token_action(self):
+    def token_action(self) -> str | None:
         """Return a token to set, an empty string to remove, or None to keep."""
         value = self.token.text().strip()
         if value:
@@ -230,6 +238,6 @@ class Fr24Dialog(QDialog):
             return ''
         return None
 
-    def reject(self):
+    def reject(self) -> None:
         self.token.clear()
         super().reject()

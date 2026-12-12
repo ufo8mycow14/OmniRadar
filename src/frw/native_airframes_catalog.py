@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+from typing import Any, Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut, QTextCursor
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QPushButton, QScrollArea, QVBoxLayout, QWidget,
+)
 
 from .airframes_catalog import BY_KEY
 
@@ -14,13 +17,13 @@ from .airframes_catalog import BY_KEY
 class AirframesCatalogDialog(QDialog):
     """Issue bounded queries through the local controller; the UI never handles credentials."""
 
-    def __init__(self, invoke, parent=None):
+    def __init__(self, invoke: Callable[..., None], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.invoke = invoke
-        self.fields = {}
+        self.fields: dict[str, QCheckBox | QComboBox | QPlainTextEdit | QLineEdit] = {}
         self.busy = False
         self._closed = False
-        self._catalog = None
+        self._catalog: dict[str, Any] | None = None
         self.setWindowTitle('Airframes data browser')
         self.resize(900, 700)
         self.setMinimumSize(620, 480)
@@ -84,13 +87,13 @@ class AirframesCatalogDialog(QDialog):
         QShortcut(QKeySequence.StandardKey.Find, self).activated.connect(self._focus_find)
         self._load_catalog()
 
-    def _load_catalog(self):
+    def _load_catalog(self) -> None:
         try:
             self.invoke('/api/airframes/catalog', None, self._catalog_loaded)
         except Exception as error:
             self._catalog_loaded(None, error)
 
-    def _catalog_loaded(self, value, error=None):
+    def _catalog_loaded(self, value: dict[str, Any] | None, error: Exception | None = None) -> None:
         if self._closed:
             return
         if error:
@@ -118,7 +121,7 @@ class AirframesCatalogDialog(QDialog):
         if note:
             self.description.setText(note)
 
-    def _fields_changed(self, *_):
+    def _fields_changed(self, *_: object) -> None:
         self.output.clear()
         if self.busy:
             return
@@ -166,7 +169,7 @@ class AirframesCatalogDialog(QDialog):
             self.fields[name] = field
             self.form.addRow(parameter['label'] + (' *' if parameter.get('required') else ''), field)
 
-    def _read_params(self):
+    def _read_params(self) -> dict[str, str | bool]:
         params: dict[str, str | bool] = {}
         for parameter in BY_KEY[self.endpoint.currentData()]['parameters']:
             field = self.fields[parameter['name']]
@@ -186,7 +189,7 @@ class AirframesCatalogDialog(QDialog):
                     params[parameter['name']] = value
         return params
 
-    def run_query(self):
+    def run_query(self) -> None:
         if self.busy or not self.endpoint.currentData():
             return
         operation = self.endpoint.currentData()
@@ -208,7 +211,7 @@ class AirframesCatalogDialog(QDialog):
         except Exception as error:
             self._finished(None, error)
 
-    def _finished(self, value, error):
+    def _finished(self, value: dict[str, Any] | None, error: Exception | None) -> None:
         self.busy = False
         if self._closed:
             return
@@ -236,20 +239,20 @@ class AirframesCatalogDialog(QDialog):
         self.output.moveCursor(QTextCursor.MoveOperation.Start)
         self.status.setText(str(value.get('title') or 'Query complete'))
 
-    def _focus_find(self):
+    def _focus_find(self) -> None:
         self.find_edit.setFocus()
         self.find_edit.selectAll()
 
-    def _find_from_start(self, *_):
+    def _find_from_start(self, *_: object) -> None:
         self.output.moveCursor(QTextCursor.MoveOperation.Start)
         self.find_next()
 
-    def find_next(self):
+    def find_next(self) -> None:
         text = self.find_edit.text()
         if text and not self.output.find(text):
             self.output.moveCursor(self.output.textCursor().MoveOperation.Start)
             self.output.find(text)
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent) -> None:
         self._closed = True
         super().closeEvent(event)

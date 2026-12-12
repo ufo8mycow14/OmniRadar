@@ -6,48 +6,63 @@ import signal
 import sqlite3
 import sys
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, Callable, Protocol, TypeAlias, TypedDict
 from .aircraft import Aircraft
 from .capture import MessageCapture
 from .activity import ActivityService, quiet_now
 from .ship_alerts import ShipAlerts
-from .config import ConfigError, format_ini, parse_ini
+from .config import ConfigError, Settings, format_ini, parse_ini
 from .flarm import (FlarmService, inventory_devices,
                     list_devices as list_flarm_devices,
                     resolve_primary_device)
 from .flarm_legacy import decode_legacy
-from .flarm_radio import FlarmIqSession
+from .flarm_radio import FlarmCapture, FlarmIqSession
 from .planefinder import PlaneFinderService
 from .planefinder_transport import PlaneFinderTransport
 from .platform_support import key_storage_description
-from .streams import AVRParser, BeastParser, Broadcast, legacy_interpretations
+from .streams import AVRParser, BeastParser, Broadcast, Frame, legacy_interpretations
+
+if TYPE_CHECKING:
+    from .airframes import AirframesService
+    from .api_data import ApiDataService
+
+Record = dict[str, Any]
+
+
+class _Connection(Protocol):
+    def close(self) -> None: ...
 
 HIDDEN = 0x08000000 if os.name == 'nt' else 0
 
-def check_feeder_input(config):
+def check_feeder_input(config: Record) -> None:
     if config.get('receiver') != 'radarcape-http' and config.get('feed_mode') == 'direct-usb':
         raise ConfigError('FR24-owned DVB-T is not available in this build. The app can read the physical USB receiver, but its FR24 uploader takes a network stream. Use the relay or export the Pi24 profile.')
 
-def hidden_startupinfo():
-    """Give Windows helper startup an explicit hidden-window hint as well."""
-    if sys.platform != 'win32': return None
+if sys.platform == 'win32':
+    StartupInfo: TypeAlias = subprocess.STARTUPINFO
+else:
+    StartupInfo: TypeAlias = None
+
+def hidden_startupinfo() -> StartupInfo | None:
+    if sys.platform != 'win32':
+        return None
     info = subprocess.STARTUPINFO()
     info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     info.wShowWindow = subprocess.SW_HIDE
     return info
 
-def cygpath(path):
+def cygpath(path: Path | str) -> str:
     path = Path(path).resolve()
     if path.drive.startswith('\\\\'):
         return path.as_posix()
     return '/cygdrive/' + path.drive[0].lower() + path.as_posix()[2:]
 
-def free_port():
+def free_port() -> int:
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
+        return int(s.getsockname()[1])
 
-def terminate_process_tree(process, timeout=4):
+def terminate_process_tree(process: subprocess.Popen[bytes], timeout: float=4) -> None:
     """Stop the Linux process group, or the Windows child process."""
     if not process: return
     if sys.platform == 'linux':
@@ -64,7 +79,7 @@ def terminate_process_tree(process, timeout=4):
             process.kill()
         process.wait(2)
 
-def prepare_trust_store(root):
+def prepare_trust_store(root: Path) -> None:
     # The Linux feeder cannot read Windows' certificate store itself.
     certificates = ssl.create_default_context().get_ca_certs(binary_form=True)
     if not certificates:
@@ -97,7 +112,7 @@ def decoder_executable(bundle: Path) -> Path:
         raise ConfigError('The Linux decoder is not marked executable. Extract the package with file permissions preserved.')
     return path
 
-def linux_decoder_argv(decoder: Path, c: dict, beast_port: int) -> list[str]:
+def linux_decoder_argv(decoder: Path, c: Record, beast_port: int) -> list[str]:
     """Build the command line for the pinned FlightAware Linux decoder."""
     if c['receiver'] == 'iq-file':
         argv = [str(decoder), '--ifile', c['iq_file'], '--throttle', '--net',
@@ -120,15 +135,15 @@ def linux_decoder_argv(decoder: Path, c: dict, beast_port: int) -> list[str]:
     return argv
 
 class EventLog:
-    def __init__(self, directory, mode):
+    def __init__(self, directory: Path, mode: int) -> None:
         self.lines: collections.deque[dict[str, str]] = collections.deque(maxlen=1200)
         self.lock = threading.RLock()
-        self.handler = None
+        self.handler: logging.handlers.RotatingFileHandler | None = None
         self.directory = directory
         self.max_mb, self.days = 20, 3
         self._pruned = 0.0
         self.configure(mode)
-    def set_limits(self, max_mb, days):
+    def set_limits(self, max_mb: int, days: int) -> None:
         with self.lock:
             self.max_mb, self.days = max_mb, days
             if self.handler:
@@ -137,7 +152,7 @@ class EventLog:
                 if path.exists() and path.stat().st_size>=self.handler.maxBytes:
                     self.handler.doRollover()
             self._prune()
-    def _prune(self):
+    def _prune(self) -> None:
         now = time.time()
         candidates = []
         for path in self.directory.glob('receiver.log*'):
@@ -155,7 +170,7 @@ class EventLog:
                 total -= path.stat().st_size
                 path.unlink(missing_ok=True)
         self._pruned = now
-    def configure(self, mode):
+    def configure(self, mode: int) -> None:
         with self.lock:
             if self.handler: self.handler.close()
             self.handler = None
@@ -164,7 +179,7 @@ class EventLog:
                 self.handler = logging.handlers.RotatingFileHandler(
                     self.directory/'receiver.log', maxBytes=self.max_mb*1024*1024//4, backupCount=3, encoding='utf-8')
                 self._prune()
-    def add(self, source, message):
+    def add(self, source: str, message: str) -> None:
         # The vendor sometimes prints keys in diagnostic messages.
         message = re.sub(r'(?i)\b[0-9a-f]{16}\b', '[sharing key redacted]', str(message))
         message = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', message).strip()[:3000]
@@ -177,13 +192,13 @@ class EventLog:
                 self.handler.handle(record)
                 if time.time()-self._pruned>60:
                     self._prune()
-    def snapshot(self):
+    def snapshot(self) -> list[dict[str, str]]:
         with self.lock: return list(self.lines)
-    def close(self):
+    def close(self) -> None:
         with self.lock:
             if self.handler: self.handler.close(); self.handler = None
 
-def decoder_config(c):
+def decoder_config(c: Record) -> str:
     values = {
         'homepos':f"{c['latitude'] or 0},{c['longitude'] or 0}", 'location':'false',
         'aircrafts':'NUL', 'airports':'NUL', 'prefer-adsb-lol':'false', 'logfile':'NUL',
@@ -215,7 +230,7 @@ class ReceptionTotals(TypedDict):
 
 
 class ReceptionQuality:
-    def __init__(self, config=None):
+    def __init__(self, config: Record | None=None) -> None:
         self.lock = threading.Lock()
         self.started = time.monotonic()
         self.next_summary = self.started + 60
@@ -228,7 +243,7 @@ class ReceptionQuality:
         }
         self.settings = ''
         self.metrics_mode = 'sbs_reports' if config and config.get('receiver') in ('sbs-tcp', 'sbs-serial') else 'raw_frames'
-        self.reported_gain = None
+        self.reported_gain: str | float | None = None
         self.gain_steps: tuple[float, ...] = ()
         self.input_byte_source = ''
         self.device_index = config['device'] if config and config['receiver'] == 'usb' else None
@@ -247,7 +262,7 @@ class ReceptionQuality:
                     parts.append(f"phase {'on' if config['phase_enhance'] else 'off'}")
             self.settings = ', '.join(parts)
 
-    def observe(self, frame, accepted):
+    def observe(self, frame: Frame, accepted: bool) -> None:
         now_mono = time.monotonic()
         second = int(now_mono)
         legacy = len(frame.data) == 2
@@ -289,16 +304,16 @@ class ReceptionQuality:
                     counts['accepted_without_correction'] += 1
                     self._totals['clean_accepted'] += 1
             if frame.signal:
-                power = (frame.signal/255)**2
+                squared_signal = frame.signal * frame.signal
                 strong = int(frame.signal>=181)
                 counts['levels'] += 1
-                counts['power'] += power
+                counts['squared_signal'] += squared_signal
                 counts['strong'] += strong
                 self._totals['levels'] += 1
-                self._totals['power'] += power
+                self._totals['power'] += squared_signal / (255 * 255)
                 self._totals['strong'] += strong
 
-    def observe_input_bytes(self, count):
+    def observe_input_bytes(self, count: int) -> None:
         """Record bytes read from the configured input or decoded-frame output."""
         if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
             return
@@ -309,11 +324,11 @@ class ReceptionQuality:
             self.buckets[-1][1]['input_bytes'] += count
             self._totals['input_bytes'] += count
 
-    def totals(self):
+    def totals(self) -> ReceptionTotals:
         with self.lock:
-            return {**self._totals, 'df_counts': dict(self._totals['df_counts'])}
+            return {**self._totals, 'df_counts': self._totals['df_counts'].copy()}
 
-    def snapshot(self):
+    def snapshot(self) -> Record:
         now = time.monotonic()
         with self.lock:
             totals: collections.Counter[str] = collections.Counter()
@@ -341,7 +356,8 @@ class ReceptionQuality:
                     'accepted_rate':round(totals['accepted']/duration,2) if raw_frames else None,
                     'clean_rate':round(totals['accepted_without_correction']/duration,2)
                         if totals['mode_s'] and totals['measured_corrections']==totals['mode_s'] else None,
-                    'mean_dbfs':round(10*math.log10(totals['power']/totals['levels']),1) if totals['levels'] else None,
+                    'mean_dbfs':round(10 * math.log10(totals['squared_signal'] / (255 * 255 * totals['levels'])), 1)
+                                if totals['levels'] else None,
                     'strong_pct':round(100*totals['strong']/totals['levels'],1) if totals['levels'] else None,
                     'corrected_pct':round(100*totals['corrected']/totals['measured_corrections'],1) if totals['measured_corrections'] else None,
                     'recent_mode_ac': recent_ac,
@@ -356,7 +372,8 @@ class ReceptionQuality:
                                      'bytes':byte_rate}}
 
 class Receiver:
-    def __init__(self, settings, bundle):
+    def __init__(self, settings: Settings, bundle: Path | str) -> None:
+        self.pending_update: dict[str, str] | None = None
         self.settings = settings; self.bundle = Path(bundle)
         self.directory = settings.directory
         self.log = EventLog(self.directory/'logs', settings.value['logmode'])
@@ -365,16 +382,23 @@ class Receiver:
                                       lambda stamp: quiet_now(self.activity.settings.value, stamp))
         self.log.set_limits(self.activity.settings.value['log_max_mb'], self.activity.settings.value['log_days'])
         self.lock = threading.RLock(); self.stop_event = threading.Event()
-        self.thread = None; self.process = None; self.connection = None
-        self.state = 'stopped'; self.error = ''; self.started = None
-        self.aircraft = Aircraft(settings.value); self.outputs = {}; self.feed_stream = None
-        self.radarcape_aircraft = []
-        self.radarcape_updated_at = None
+        self.thread: threading.Thread | None = None
+        self.process: subprocess.Popen[bytes] | None = None
+        self.connection: _Connection | None = None
+        self.state = 'stopped'; self.error = ''
+        self.started: float | None = None
+        self.aircraft = Aircraft(settings.value)
+        self.outputs: dict[str, Broadcast] = {}
+        self.feed_stream: Broadcast | None = None
+        self.radarcape_aircraft: list[Record] = []
+        self.radarcape_updated_at: float | None = None
         self.radarcape_error = ''
-        self.radarcape_report_first_seen = {}
-        self.contributor_stream = None; self.contributor_error = ''
-        self.last_frame = None; self.frames = 0
-        self.capture = None
+        self.radarcape_report_first_seen: dict[str, Record] = {}
+        self.contributor_stream: Broadcast | None = None
+        self.contributor_error = ''
+        self.last_frame: float | None = None
+        self.frames = 0
+        self.capture: MessageCapture | None = None
         self.quality = ReceptionQuality()
         self.feeder = Feeder(self)
         self.planefinder = PlaneFinderService(self.directory, transport_factory=PlaneFinderTransport,
@@ -389,18 +413,18 @@ class Receiver:
                              'The packaged secondary FLARM tuner runtime is missing.' if not flarm_executable.is_file() else ''),
         )
         self._flarm_executable = flarm_executable
-        self._flarm_thread = None
+        self._flarm_thread: threading.Thread | None = None
         self._flarm_stop_event = threading.Event()
-        self._flarm_session = None
+        self._flarm_session: FlarmIqSession | None = None
         self._flarm_lock = threading.RLock()
         self._primary_device_serial = ''
         self._primary_device_key = ''
-        self._primary_device_index = None
+        self._primary_device_index: int | None = None
         self._primary_identity_error = ''
-        self._airframes_service = None
+        self._airframes_service: AirframesService | None = None
         self._airframes_profile_checked = False
         self._airframes_selection_error = False
-        self._api_data = None
+        self._api_data: ApiDataService | None = None
         self._api_data_lock = threading.Lock()
         self._api_data_closed = False
         if (self.directory / 'api-data-settings.json').is_file():
@@ -408,7 +432,7 @@ class Receiver:
         if (self.directory / ('marine.dpapi' if os.name == 'nt' else 'marine.private')).is_file():
             self.airframes_service()
 
-    def api_data_service(self):
+    def api_data_service(self) -> ApiDataService:
         from .api_data import ApiDataService
         with self._api_data_lock:
             if self._api_data_closed:
@@ -417,7 +441,7 @@ class Receiver:
                 self._api_data = ApiDataService(self.directory)
             return self._api_data
 
-    def tick_api_data(self):
+    def tick_api_data(self) -> None:
         if self.settings.value.get('receiver') in ('iq-file', 'practice'):
             return
         if self._airframes_service is not None:
@@ -427,7 +451,7 @@ class Receiver:
         if service is not None:
             service.tick()
 
-    def close_api_data(self):
+    def close_api_data(self) -> None:
         if self._airframes_service is not None:
             self._airframes_service.marine.close()
         with self._api_data_lock:
@@ -435,11 +459,11 @@ class Receiver:
             if self._api_data is not None:
                 self._api_data.close()
 
-    def _ship_station(self):
+    def _ship_station(self) -> tuple[float | None, float | None]:
         config = self.settings.value
         return config.get('latitude'), config.get('longitude')
 
-    def airframes_service(self):
+    def airframes_service(self) -> AirframesService:
         from .airframes import AirframesService
         with self.lock:
             if self._airframes_service is None:
@@ -451,7 +475,7 @@ class Receiver:
                                                           receiver_lock=self.lock)
             return self._airframes_service
 
-    def airframes_selection_status(self):
+    def airframes_selection_status(self) -> Record:
         service = getattr(self, '_airframes_service', None)
         lookup_enabled = not getattr(self, '_airframes_selection_error', False)
         if service is None and not getattr(self, '_airframes_profile_checked', True):
@@ -468,7 +492,7 @@ class Receiver:
         return service.selection_status() if service else {
             'lookup_enabled': lookup_enabled, 'lookup_revision': 0, 'sources_running': False, 'source_revision': 0}
 
-    def radio_devices(self):
+    def radio_devices(self) -> Record:
         """Read tuner identities without opening an index used by a receiver."""
         from .radio_decoders import stable_backend_available
         capability = {'stable_key_supported': stable_backend_available(self.bundle)}
@@ -479,10 +503,11 @@ class Receiver:
                         'error': 'Stop the additional USB radio sources before rescanning their serial numbers.'}
             primary = -1
             if self.settings.value['receiver'] == 'usb' and self.thread and self.thread.is_alive():
-                primary = self.primary_device_index()
-                if primary is None:
+                active_index = self.primary_device_index()
+                if active_index is None:
                     return {**capability, 'scan_allowed': False, 'devices': [],
                             'error': 'Wait for the primary tuner index before scanning other USB receivers.'}
+                primary = active_index
             skip = []
             if self._flarm_thread and self._flarm_thread.is_alive():
                 index = self.flarm.snapshot().get('device_index')
@@ -496,14 +521,14 @@ class Receiver:
             return {**capability, 'devices': devices, 'scan_allowed': True,
                     'error': None if devices else 'No available RTL-SDR tuner was found.'}
 
-    def _available_radio_devices(self):
+    def _available_radio_devices(self) -> list[Record]:
         inventory = self.radio_devices()
         if not inventory['devices'] and inventory['error']:
             raise ConfigError(inventory['error'])
-        return inventory['devices']
+        return list(inventory['devices'])
 
     @staticmethod
-    def _serial_port_inventory():
+    def _serial_port_inventory() -> list[dict[str, str]]:
         """Return visible serial ports without opening or claiming a device."""
         try:
             from serial.tools import list_ports
@@ -514,11 +539,11 @@ class Receiver:
                 for port in ports if isinstance(getattr(port, "device", None), str)
                 and port.device and len(port.device) <= 253]
 
-    def radio_serial_ports(self):
+    def radio_serial_ports(self) -> Record:
         """List selectable serial ports without probing RTL-SDR hardware."""
         return {"serial_ports": self._serial_port_inventory()}
 
-    def _reserved_radios(self):
+    def _reserved_radios(self) -> list[object]:
         devices: list[str | int | None] = []
         if self.thread and self.thread.is_alive():
             if self.settings.value['receiver'] == 'usb':
@@ -532,28 +557,28 @@ class Receiver:
                             self.flarm.preferences.get('device_key')))
         return [value for value in devices if value is not None and str(value).strip()]
 
-    def _check_radio_claim(self, *identities):
+    def _check_radio_claim(self, *identities: object) -> None:
         service = getattr(self, '_airframes_service', None)
         if service is None:
             return
-        def selector(value):
+        def selector(value: object) -> str:
             return str(value).strip().casefold().removeprefix('serial:')
         claimed = {selector(item) for item in service.sources.reserved_device_aliases()}
         known = {selector(item) for item in identities if item is not None and str(item).strip()}
         if claimed and (not known or known & claimed):
             raise ConfigError('This receiver or serial port is already assigned to a running radio source. Choose a separate input.')
 
-    def _additional_tuner_indices(self):
-        service = getattr(self, '_airframes_service', None)
+    def _additional_tuner_indices(self) -> set[int]:
+        service: AirframesService | None = getattr(self, '_airframes_service', None)
         if service is None:
-            return ()
+            return set()
         return service.sources.claimed_indices()
 
-    def stop_radio_sources(self):
+    def stop_radio_sources(self) -> None:
         if self._airframes_service:
             self._airframes_service.stop()
 
-    def start(self):
+    def start(self) -> None:
         with self.lock:
             if self.thread and self.thread.is_alive(): raise ConfigError('The receiver is already running.')
             if self.feeder.signup_process and self.feeder.signup_process.poll() is None: raise ConfigError('Finish or cancel registration before starting reception.')
@@ -582,7 +607,7 @@ class Receiver:
             self.radarcape_error = ''
             self.radarcape_report_first_seen = {}
             source = c['receiver']
-            def observed(row, timestamp):
+            def observed(row: Record, timestamp: float) -> None:
                 self.activity.submit(row, timestamp)
                 if not self._planefinder_failure:
                     try:
@@ -628,7 +653,7 @@ class Receiver:
             except Exception:
                 self.stop(); raise
             self.log.add('app', 'Receiver started: '+c['receiver'])
-    def stop(self):
+    def stop(self) -> None:
         self.stop_event.set()
         flarm_error = None
         try:
@@ -660,7 +685,8 @@ class Receiver:
         if flarm_error:
             raise flarm_error
 
-    def configure_flarm(self, settings, *, device_serial='', device_key='', device_index=None):
+    def configure_flarm(self, settings: Record, *, device_serial: str = '', device_key: str = '',
+                        device_index: str | int | None = None) -> Record:
         if settings.get('enabled'):
             self._check_radio_claim(device_index, device_serial, device_key)
         primary_index = self.primary_device_index()
@@ -672,11 +698,14 @@ class Receiver:
             if self._primary_device_key and self._primary_device_key == device_key:
                 raise ConfigError('Choose a different USB tuner for FLARM than the main ADS-B receiver.')
         if isinstance(settings, dict) and settings.get('enabled') and primary_index is not None:
+            if device_index is None or isinstance(device_index, bool):
+                raise ConfigError('Choose a valid secondary tuner index.')
             try:
-                if int(device_index) == primary_index:
-                    raise ConfigError('Choose a different USB tuner for FLARM than the main ADS-B receiver.')
+                device_index = int(device_index)
             except (TypeError, ValueError, OverflowError):
                 raise ConfigError('Choose a valid secondary tuner index.') from None
+            if device_index == primary_index:
+                raise ConfigError('Choose a different USB tuner for FLARM than the main ADS-B receiver.')
         self.stop_flarm()
         result = self.flarm.configure(
             settings, primary_device_serial=primary_serial,
@@ -686,7 +715,7 @@ class Receiver:
             self.start_flarm()
         return self.flarm.snapshot()
 
-    def cache_primary_device_identity(self, *, force=False):
+    def cache_primary_device_identity(self, *, force: bool=False) -> bool:
         """Resolve the configured USB primary serial only while it is idle."""
         if self.settings.value.get('receiver') != 'usb':
             self._primary_device_serial = ''
@@ -718,7 +747,7 @@ class Receiver:
         self._primary_identity_error = ''
         return self._primary_device_index is not None
 
-    def primary_device_index(self):
+    def primary_device_index(self) -> int | None:
         if self.settings.value.get('receiver') != 'usb':
             return -1
         if self._primary_device_index is not None:
@@ -730,7 +759,7 @@ class Receiver:
             return None
         return index if index >= 0 else None
 
-    def start_flarm(self):
+    def start_flarm(self) -> None:
         if not self.flarm.preferences.get('enabled'):
             return
         try:
@@ -761,7 +790,7 @@ class Receiver:
                                                   name='secondary-flarm')
             self._flarm_thread.start()
 
-    def stop_flarm(self):
+    def stop_flarm(self) -> None:
         self._flarm_stop_event.set()
         session = self._flarm_session
         if session:
@@ -778,7 +807,7 @@ class Receiver:
         elif self.flarm.supported:
             self.flarm.set_status('waiting', 'FLARM reception is enabled and waiting for the primary receiver to start.')
 
-    def _run_flarm(self):
+    def _run_flarm(self) -> None:
         retry = 1
         primary_index = self.primary_device_index()
         if primary_index is None:
@@ -787,18 +816,18 @@ class Receiver:
             return
         serial = self.flarm.preferences.get('device_serial', '')
         device_key = self.flarm.preferences.get('device_key', '')
-        coordinates = (self.settings.value.get('latitude'), self.settings.value.get('longitude'))
-        if coordinates[0] is None or coordinates[1] is None:
+        latitude, longitude = self.settings.value.get('latitude'), self.settings.value.get('longitude')
+        if latitude is None or longitude is None:
             self.flarm.set_status('error', 'Save the receiver latitude and longitude to decode FLARM positions.')
             return
 
-        def on_frame(frame):
+        def on_frame(frame: FlarmCapture) -> None:
             report = decode_legacy(frame.raw_frame, frame.rx_utc,
-                                   coordinates[0], coordinates[1], geoid_separation_m=0)
+                                   latitude, longitude, geoid_separation_m=0)
             if report is not None:
                 self.flarm.ingest(report)
 
-        def on_status(state, message):
+        def on_status(state: str, message: str) -> None:
             if state == 'error':
                 reason = self._flarm_error_reason(message)
                 self.flarm.set_status('error', reason, reason)
@@ -849,7 +878,7 @@ class Receiver:
                 break
             retry = min(retry * 2, 30)
     @staticmethod
-    def _flarm_error_reason(error):
+    def _flarm_error_reason(error: object) -> str:
         """Map helper diagnostics to concise Settings text without raw output."""
         detail = str(error).casefold()
         if 'serial' in detail and ('match' in detail or 'assigned to the primary' in detail):
@@ -865,7 +894,7 @@ class Receiver:
         if 'frequency' in detail or 'tune' in detail or 'sample' in detail:
             return 'The secondary RTL-SDR could not tune the Australian FLARM band. Check tuner support and connection.'
         return 'The secondary FLARM receiver stopped. Check the tuner connection and Windows driver; it will retry.'
-    def _activity_runtime(self):
+    def _activity_runtime(self) -> tuple[int, int, int, int]:
         monitor = self.feeder.snapshot().get('monitor') or {}
         try:
             sent_time=int(float(monitor.get('feed_last_ac_sent_time',0)))
@@ -873,10 +902,10 @@ class Receiver:
         except (ValueError,TypeError,OverflowError):
             sent_time,sent_count=0,-1
         return self.frames,self.aircraft.rejected,sent_time,sent_count
-    def _activity_quality(self):
+    def _activity_quality(self) -> Record:
         quality = self.quality
         aircraft = self.aircraft
-        totals = quality.totals() if hasattr(quality, 'totals') else {}
+        totals: Record = dict(quality.totals()) if hasattr(quality, 'totals') else {}
         diag = aircraft.diagnostics() if hasattr(aircraft, 'diagnostics') else {}
         return {
             'quality_id': id(quality),
@@ -899,7 +928,7 @@ class Receiver:
             'untrusted_icao': diag.get('untrusted_icao', 0),
             'position_rejected': diag.get('position_rejected', 0) + diag.get('position_out_of_range', 0),
         }
-    def _frame(self, frame):
+    def _frame(self, frame: Frame) -> None:
         self.last_frame = time.time(); self.frames += 1
         legacy = len(frame.data)==2
         if self.capture:
@@ -933,7 +962,7 @@ class Receiver:
         contributor_stream = getattr(self, 'contributor_stream', None)
         if contributor_stream and not legacy and frame.timestamp is not None:
             contributor_stream.publish(frame.beast())
-    def _run(self, c):
+    def _run(self, c: Record) -> None:
         if c['receiver'] == 'radarcape-http':
             self._run_radarcape(c)
             return
@@ -986,7 +1015,7 @@ class Receiver:
         self._close_contributor_stream()
         if self.capture: self.capture.close()
 
-    def _run_radarcape(self, config):
+    def _run_radarcape(self, config: Record) -> None:
         from .radarcape import fetch_aircraft
 
         self.state = 'starting'
@@ -1008,10 +1037,10 @@ class Receiver:
             self.state = 'receiving'
             self.stop_event.wait(1)
 
-    def _close_contributor_stream(self):
+    def _close_contributor_stream(self) -> None:
         stream, self.contributor_stream = self.contributor_stream, None
         if stream: stream.close()
-    def _native(self, c):
+    def _native(self, c: Record) -> None:
         if platform.system() == 'Linux':
             return self._native_linux(c)
         self.last_frame = time.time()
@@ -1021,7 +1050,7 @@ class Receiver:
         p = subprocess.Popen(argv, cwd=self.directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              creationflags=HIDDEN)
         self.process = p; self.state = 'receiving'; self.error = ''; parser = AVRParser()
-        def watchdog():
+        def watchdog() -> None:
             while p.poll() is None and not self.stop_event.wait(1):
                 last_frame = self.last_frame
                 if c['global_timeout'] and last_frame is not None and time.time() - last_frame > c['global_timeout']:
@@ -1055,7 +1084,7 @@ class Receiver:
             if p.stdout is not None:
                 p.stdout.close()
 
-    def _native_linux(self, c):
+    def _native_linux(self, c: Record) -> None:
         """Run FlightAware's pinned Linux decoder and ingest Beast on loopback."""
         self.last_frame = time.time()
         decoder = decoder_executable(self.bundle)
@@ -1071,7 +1100,7 @@ class Receiver:
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=HIDDEN)
         self.process = p
         self.state = 'starting'
-        def collect_output():
+        def collect_output() -> None:
             if p.stdout is None:
                 return
             for line in iter(p.stdout.readline, b''):
@@ -1101,7 +1130,7 @@ class Receiver:
                 input_stream = p.stdin
                 if input_stream is None:
                     raise OSError('No decoder input stream for recorded playback.')
-                def write_recording():
+                def write_recording() -> None:
                     try:
                         with open(c['iq_file'], 'rb') as recording:
                             shutil.copyfileobj(recording, input_stream, length=65536)
@@ -1146,21 +1175,32 @@ class Receiver:
                 except subprocess.TimeoutExpired: p.kill(); p.wait(2)
             if p.stdout: p.stdout.close()
             if input_writer is not None: input_writer.join(2)
-    def _stream(self, c):
+    def _stream(self, c: Record) -> None:
         serial_mode = c['receiver'].endswith('serial')
+        read: Callable[[int], bytes]
         if serial_mode:
             import serial
-            connection = serial.Serial(c['serial_port'], c['baudrate'], timeout=1)
+            port = serial.Serial(c['serial_port'], c['baudrate'], timeout=1)
+            self.connection = port
+            read = port.read
+            chunk_size = 4096
         else:
             connection = socket.create_connection((c['host'],c['input_port']), timeout=5)
             self._reject_contributor_self_connection(connection, c)
-            connection.settimeout(1)
-        self.connection = connection; self.state = 'receiving'; self.error = ''; self.last_frame = time.time()
+            try:
+                connection.settimeout(1)
+            except OSError:
+                connection.close()
+                raise
+            self.connection = connection
+            read = connection.recv
+            chunk_size = 16384
+        self.state = 'receiving'; self.error = ''; self.last_frame = time.time()
         parser = BeastParser() if c['receiver'].startswith('beast') else AVRParser()
         buffer = bytearray()
         discard_line = False
         while not self.stop_event.is_set():
-            try: data = connection.read(4096) if serial_mode else connection.recv(16384)
+            try: data = read(chunk_size)
             except (socket.timeout, TimeoutError): data = None
             if data == b'' and not serial_mode: raise OSError('Remote receiver closed the connection.')
             if data:
@@ -1180,7 +1220,7 @@ class Receiver:
                         if self.capture: self.capture.submit(time.time(),'sbs',bytes(line)+b'\n')
                         self.aircraft.ingest_sbs(line.decode('ascii',errors='replace'))
                         self.last_frame = time.time(); self.frames += 1
-                        if 'bs' in self.outputs: self.outputs['bs'].publish(line+b'\n')
+                        if 'bs' in self.outputs: self.outputs['bs'].publish(bytes(line) + b'\n')
                     if len(buffer)>65536:
                         if self.capture: self.capture.discard()
                         buffer.clear()
@@ -1190,7 +1230,7 @@ class Receiver:
             if c['global_timeout'] and time.time()-self.last_frame > c['global_timeout']:
                 raise OSError('No frames within the configured global timeout.')
 
-    def _reject_contributor_self_connection(self, connection, config):
+    def _reject_contributor_self_connection(self, connection: socket.socket, config: Record) -> None:
         if (config['receiver'] not in ('beast-tcp', 'avr-tcp') or not config['contributor_enabled']
                 or config['input_port'] != config['contributor_port']):
             return
@@ -1207,12 +1247,12 @@ class Receiver:
         if local_address == peer_address and listener_covers_peer:
             connection.close()
             raise ConfigError('The TCP input connects to this contributor stream and would create a feedback loop.')
-    def _pause_planefinder(self):
+    def _pause_planefinder(self) -> None:
         self._planefinder_failure = 'Plane Finder sharing paused after a local error. Restart the receiver to try again.'
         self.log.add('app', self._planefinder_failure)
         self.planefinder.receiver_stopped()
 
-    def planefinder_status(self):
+    def planefinder_status(self) -> Record:
         status = self.planefinder.snapshot()
         if self._planefinder_failure and status['enabled']:
             status.update(state='error', message=self._planefinder_failure)
@@ -1235,7 +1275,7 @@ class Receiver:
             )
         return {**status, 'latitude': self.settings.value['latitude'], 'longitude': self.settings.value['longitude']}
 
-    def snapshot(self):
+    def snapshot(self) -> Record:
         c = self.settings.value
         radarcape = self._radarcape_snapshot()
         eligible = c['receiver'] in ('usb', 'beast-tcp', 'beast-serial', 'avr-tcp', 'avr-serial')
@@ -1271,7 +1311,7 @@ class Receiver:
                 'capture':self.capture.status() if self.capture else {},
                 'feeder':self.feeder.snapshot(), **self.aircraft.snapshot()}
 
-    def _radarcape_snapshot(self):
+    def _radarcape_snapshot(self) -> Record:
         config = self.settings.value
         if config['receiver'] != 'radarcape-http':
             return {'state': 'off', 'aircraft': [], 'display_aircraft': []}
@@ -1303,7 +1343,7 @@ class Receiver:
                 'port': config['input_port'], 'updated_at': updated_at,
                 'aircraft': rows, 'display_aircraft': display_aircraft}
 
-    def _age_radarcape_reports(self, reports, now):
+    def _age_radarcape_reports(self, reports: list[Record], now: float) -> list[Record]:
         first_seen = self.radarcape_report_first_seen
         current = {}
         rows = []
@@ -1331,7 +1371,7 @@ class Receiver:
         return rows
 
     @staticmethod
-    def _receiver_health(quality: dict) -> dict:
+    def _receiver_health(quality: Record) -> Record:
         health = {}
         if quality.get('mean_dbfs') is not None:
             health['signal_dbfs'] = quality['mean_dbfs']
@@ -1344,14 +1384,21 @@ class Receiver:
         return health
 
 class Feeder:
-    def __init__(self, receiver):
-        self.receiver = receiver; self.process = None; self.thread = None; self.stop_event = threading.Event()
+    def __init__(self, receiver: Receiver) -> None:
+        self.receiver = receiver
+        self.process: subprocess.Popen[bytes] | None = None
+        self.thread: threading.Thread | None = None
+        self.stop_event = threading.Event()
         self.state = 'stopped'; self.error = ''; self.root = receiver.directory/'feeder'
-        self.http_port = None; self.signup_process = None; self.signup_text = ''; self.signup_lock = threading.RLock()
-        self.signup_thread = None; self.signup_master_fd = None; self.signup_config_path = None
+        self.http_port: int | None = None
+        self.signup_process: subprocess.Popen[bytes] | None = None
+        self.signup_text = ''; self.signup_lock = threading.RLock()
+        self.signup_thread: threading.Thread | None = None
+        self.signup_master_fd: int | None = None
+        self.signup_config_path: Path | None = None
         stale = self.root/'etc/fr24feed.ini'
         if stale.exists(): stale.unlink()
-    def prepare(self, c, signup=False):
+    def prepare(self, c: Record, signup: bool=False) -> tuple[list[str], dict[str, str]]:
         check_feeder_input(c)
         if platform.system() == 'Linux':
             return self._prepare_linux(c, signup)
@@ -1411,7 +1458,7 @@ class Feeder:
         else: argv += ['/bin/fr24feed']
         return argv,env
 
-    def _prepare_linux(self, c, signup=False):
+    def _prepare_linux(self, c: Record, signup: bool=False) -> tuple[list[str], dict[str, str]]:
         """Prepare the vendor's bundled native Linux ELF without the Blink layer."""
         for d in ('etc', 'dev/shm', 'var/log/fr24feed', 'tmp', 'run', 'bin'):
             (self.root/d).mkdir(parents=True, exist_ok=True)
@@ -1443,7 +1490,7 @@ class Feeder:
         argv = [str(origin), f'--config-file={config_path}', f'--monitor-file={monitor}']
         if signup: argv.append('--signup')
         return argv, env
-    def start(self, c):
+    def start(self, c: Record) -> None:
         self.stop_event.clear(); self.error = ''
         argv,env = self.prepare(c)
         if platform.system() == 'Windows':
@@ -1453,7 +1500,7 @@ class Feeder:
             argv = [str(terminal),'--no-input',cygpath(Path(argv[0]))]+argv[1:]
         self.thread = threading.Thread(target=self._run,args=(argv,env),daemon=True,name='feeder')
         self.thread.start()
-    def _run(self, argv, env):
+    def _run(self, argv: list[str], env: dict[str, str]) -> None:
         attempt = 0
         while not self.stop_event.is_set():
             p = None
@@ -1491,7 +1538,7 @@ class Feeder:
             if attempt >= 3: break
             if self.stop_event.wait(10*attempt): break
         if not self.stop_event.is_set(): self.state = 'error'
-    def stop(self):
+    def stop(self) -> None:
         self.stop_event.set()
         p = self.process
         if p and (platform.system() == 'Linux' or p.poll() is None):
@@ -1500,13 +1547,15 @@ class Feeder:
         self.process = None; self.state = 'stopped'
         path = self.root/'etc/fr24feed.ini'
         path.unlink(missing_ok=True)
-    def snapshot(self):
+    def snapshot(self) -> Record:
         # Monitor data comes from the official feeder. A running process is not evidence of accepted uploads.
-        fields = {}
+        fields: dict[str, str] = {}
         path = self.root/'dev/shm/decoder.txt'
         if self.process and self.process.poll() is None and path.exists():
             try:
-                for line in path.read_text(errors='replace')[:100000].splitlines():
+                with path.open(encoding='utf-8', errors='replace') as monitor:
+                    lines = monitor.read(100000).splitlines()
+                for line in lines:
                     if '=' in line:
                         k,v = line.split('=',1)
                         if re.fullmatch(r'[a-zA-Z0-9_-]+',k) and not any(x in k.lower() for x in ('key','email','token')):
@@ -1515,7 +1564,7 @@ class Feeder:
         state = 'connected to Flightradar24' if fields.get('feed_status') == 'connected' else self.state
         return {'state':state,'error':self.error,'monitor':fields,
                 'version':'1.0.57-1', 'compatibility':'Experimental Windows runtime; verify each station using vendor monitor status and account activity.'}
-    def signup_start(self):
+    def signup_start(self) -> None:
         if self.receiver.thread and self.receiver.thread.is_alive(): raise ConfigError('Stop the receiver before registration.')
         if self.signup_process and self.signup_process.poll() is None: raise ConfigError('Registration is already open.')
         self.receiver.feed_format = 'beast'
@@ -1538,7 +1587,7 @@ class Feeder:
             p = subprocess.Popen(argv,cwd=self.root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT,creationflags=HIDDEN,startupinfo=hidden_startupinfo())
         self.signup_process = p
-        def reader():
+        def reader() -> None:
             saved = False
             while True:
                 if self.signup_master_fd is not None:
@@ -1579,26 +1628,28 @@ class Feeder:
                     self.signup_master_fd = None
         self.signup_thread = threading.Thread(target=reader,daemon=True)
         self.signup_thread.start()
-    def signup_answer(self, answer):
+    def signup_answer(self, answer: str) -> None:
         p = self.signup_process
         if not p or p.poll() is not None: raise ConfigError('Registration is not running.')
         if not isinstance(answer,str) or len(answer)>512 or any(c in answer for c in '\r\n\0'):
             raise ConfigError('Enter one answer, up to 512 characters.')
         if self.signup_master_fd is not None:
             os.write(self.signup_master_fd, (answer+'\n').encode('utf-8'))
-        else:
+        elif p.stdin is not None and not p.stdin.closed:
             p.stdin.write((answer+'\n').encode('utf-8')); p.stdin.flush()
-    def signup_snapshot(self):
+        else:
+            raise ConfigError('Registration input is no longer available.')
+    def signup_snapshot(self) -> Record:
         with self.signup_lock:
             text = re.sub(r'(?i)\b[0-9a-f]{16}\b','[sharing key stored securely]',self.signup_text)
         return {'running':bool(self.signup_process and self.signup_process.poll() is None),'text':text}
-    def signup_stop(self):
+    def signup_stop(self) -> None:
         if self.signup_process and self.signup_process.poll() is None:
             if self.signup_master_fd is not None:
                 try: os.close(self.signup_master_fd)
                 except OSError: pass
                 self.signup_master_fd = None
-            else:
+            elif self.signup_process.stdin is not None:
                 try: self.signup_process.stdin.close()
                 except (BrokenPipeError,OSError,ValueError): pass
             try: self.signup_process.wait(4)
