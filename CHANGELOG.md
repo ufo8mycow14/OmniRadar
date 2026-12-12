@@ -1,5 +1,10 @@
 # Changes
 
+## 2.5.1 — Windows USB receiver recovery · 13 December 2026
+
+- **fix(receiver):** If the USB receiver opens before the tuner can be identified, stop that startup attempt before setting gain. The existing reconnect loop can try again without restarting the desktop. The update does not change USB drivers or receiver settings.
+- **test(receiver):** Check startup with a missing receiver, failed open, unknown tuner, invalid rate and six known tuner types. The simulated checks do not establish the cause of a physical disconnection.
+
 ## 2.5.0 — Optional aprs.fi AIS sharing · 13 December 2026
 
 - **feat(marine):** Add a separate HTTPS sender for aprs.fi to the desktop and browser. Choose one enabled serial receiver and a 60–300 second interval. Position sharing and additional Type 5 voyage details are off by default. The sender does not request vessel data.

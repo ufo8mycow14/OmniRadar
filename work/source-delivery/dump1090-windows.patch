@@ -142,7 +142,21 @@
      { "adsb-fi-max-distance",    ARG_FUNC,    (void*) adsb_fi_max_distance },
      { "adsb-fi-print-non-icao",  ARG_FUNC,    (void*) adsb_fi_print_non_icao },
      { "adsb-fi-print-old",       ARG_FUNC,    (void*) adsb_fi_print_old },
-@@ -1207,6 +1213,8 @@
+@@ -1108,6 +1114,12 @@
+     return (false);
+   }
+-
++
++  if (rtlsdr_get_tuner_type (Modes.rtlsdr.device) == RTLSDR_TUNER_UNKNOWN)
++  {
++    LOG_STDERR ("RTLSDR tuner unavailable. Cannot start reception.\n");
++    return (false);
++  }
++
+   if (Modes.sample_rate == 8000000)
+   {
+     LOG_STDERR ("RTLSDR cannot use 8 MS/s sample-rate.\n");
+@@ -1207,6 +1219,8 @@
    {
      out_buf->flags   = MAGBUF_DISCONTINUOUS;
      out_buf->dropped = dropped;
@@ -151,7 +165,7 @@
    }
  
    dropped = 0;
-@@ -3094,8 +3102,24 @@
+@@ -3094,8 +3108,24 @@
    size_t left = sizeof(buf);
    int    i;
  
@@ -178,7 +192,7 @@
  
    for (i = 0; i < mm->msg_bits / 8 && left > 5; i++)
    {
-@@ -4535,6 +4559,23 @@
+@@ -4535,6 +4565,23 @@
    bool init_error = true;   /* assume some 'x_init()' failure */
    int  rc;
  

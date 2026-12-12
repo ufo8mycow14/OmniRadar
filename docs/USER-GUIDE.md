@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.5.0 · Kieran O'Rourke
+Version 2.5.1 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
