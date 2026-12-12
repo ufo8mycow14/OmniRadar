@@ -1,5 +1,12 @@
 # Changes
 
+## 2.3.6 — Keep ships visible across receiver changes · 13 December 2026
+
+- **fix(ais):** Keep a position per receiver for each MMSI. If a receiver drops out, use the newest valid position from another connected receiver before looking for an imported position. Do not replay alerts or uploads.
+- **fix(ships):** Show the receiver and channel that provided the position. Distinguish the last decoded report and clear movement, accuracy, turn, altitude and navigation status when the fix expires.
+- **fix(decoders):** Require fresh data after a decoder restart. Keep out-of-window AIS JSON in history only. Do not let voyage details overwrite position data.
+- **test(marine):** Cover overlapping receivers, unavailable positions, expiry, reassembly, reconnects, own-vessel reports and provider fallback.
+
 ## Source checks after 2.3.5 · 13 December 2026
 
 - **test(linux):** Isolate USB scanner fixtures, check platform-specific key protection, exercise profile ownership and recovery on Linux, and verify that unsupported API credential storage fails without saving a key.

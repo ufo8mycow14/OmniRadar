@@ -753,16 +753,11 @@ class RadioSources:
         })
 
     def shipping(self, selected: str = '') -> Record:
-        now = time.time()
         with self._lock:
+            now = time.time()
             profiles = [row for row in self.snapshot(include_messages=False)['profiles'] if row['protocol'] == 'ais']
             active = {row['id'] for row in profiles if row['connected']}
-            rows = self.ais_receiver.tracks(now, selected=selected) if self.ais_receiver else []
-            for row in rows:
-                if row.get('position_source', row['source_id']) not in active:
-                    row['position_current'] = False
-                    for key in ('latitude', 'longitude', 'speed_over_ground_knots', 'course_over_ground_deg', 'heading_deg'):
-                        row.pop(key, None)
+            rows = self.ais_receiver.tracks(now, selected=selected, active=active) if self.ais_receiver else []
             messages = [event for event in reversed(self._marine_events) if event.get('data_source') == 'AIS']
             weather = None
             if self._marine_weather is not None:
@@ -872,9 +867,8 @@ class RadioSources:
             recent = _number(observed, timestamp - 30, timestamp + 5)
             with self._lock:
                 try:
-                    options = {"stream": stream} if stream is not None else {}
                     rows = self.ais_receiver.feed_json(payload, source_id=profile["id"],
-                                                       received_at=timestamp, **options)
+                                                       received_at=timestamp, stream=stream, history_only=not recent)
                 except (ValueError, TypeError):
                     return False
                 if not rows:
@@ -1125,6 +1119,8 @@ class _ProfileWorker:
             pass
         if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
             options["creationflags"] = subprocess.CREATE_NO_WINDOW
+        if self.profile['protocol'] == 'ais':
+            self._reset_ais()
         process = self.owner.popen_factory(list(argv), **options)
         with self.lock:
             self.process = process

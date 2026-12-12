@@ -14,7 +14,8 @@ flowchart LR
     serial -->|Opt-in received VDM only| partners[Assigned UDP partners]
     extra[Additional radio sources] --> parser
     extra --> acars[Aircraft message store]
-    parser --> ships[Shipping display merge]
+    parser --> fixes[One fix per vessel and receiver]
+    fixes -->|Newest connected fix up to ten minutes old| ships[Shipping display merge]
     parser -->|Recent local VDM weather only| wx[Latest report in memory]
     wx -->|One hour maximum| ships
     parser -->|Fresh local AIS only| watches[Ship watches and session events]
@@ -41,7 +42,8 @@ flowchart LR
 - `ship_panel.py` defines the 28 ship columns and optional per-MMSI detail. `ship_alerts.py` evaluates fresh local reports before the AISHub display merge, independent of the selected projection, filters and panel visibility. Watch preferences use a revision and atomic file replacement. Recent events, rate limits and acknowledgements are session-local. There is no marine forwarding to aircraft alert services.
 
 - `runtime.py` owns the receiver lifecycle. Adapters provide decoded reports or raw messages. A decoded position is not a timestamped raw frame. Display-only results cannot become contributions, statistics, alert evidence or new local reception.
-- `radio_sources.py` isolates radio profiles. `ais_reports.py` handles vessel state and multipart identity; `ais_messages.py` decodes AIS type-specific fields. Text, maritime weather and GPS are distinct from aircraft ACARS. Stale identity can remain readable without a marker. A fresh receiver position wins over a matching provider position.
+- `radio_sources.py` isolates radio profiles. `ais_reports.py` keeps one identity and latest report per MMSI, plus at most eight sets of position and movement fields, one per receiver. `ais_messages.py` decodes AIS type-specific fields. Text, maritime weather and GPS are distinct from aircraft ACARS.
+- The display selects a whole fix, never a mix of coordinates and movement from different reports. A reconnect clears only that receiver’s fix and fragments. Static reports do not refresh positions. Falling back to another connected receiver takes precedence over an imported position and never generates an alert or upload. After the last fix expires, identity and history can remain readable without a marker.
 - `marine_exchange.py` separates a bounded outbound queue from the inbound API worker. Endpoints are explicit. An accepted socket write is not a delivery receipt. The station and vessel requests share one worker and reserve a persisted cooldown before network I/O. Only vessel requests advance the automatic schedule. Station checks never replace vessel rows. Configuration changes use a revision and require stopped sources. The overlay retains only unexpired fixes, identifies local identity fields and never enters the outbound queue or local alert engine.
 - `server.py` authenticates every browser request before sharing an in-progress `/api/status` read. Concurrent callers receive the same encoded snapshot. The server detaches that read on completion or after a POST, so new polls do not reuse a completed or pre-write response. No response cache is written to disk.
 - `api_data.py` selects eligible aviation adapters by operation, configured caps, spacing and cooldown. A named operation cannot silently incur a charge on another service. The separate Flightradar24 catalogue and map subscription are not part of this rotation.

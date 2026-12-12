@@ -1,4 +1,4 @@
-# OmniRadar local API · 2.3.5
+# OmniRadar local API · 2.3.6
 
 The native UI calls `Controller.execute` directly. The optional headless server exposes the same operations on `127.0.0.1`. This is a local application interface, not a public tracking service. Use the port and bearer token for the running session only. Never put a token in a query string, diagnostic log or shared file. Do not forward the listener to another host. A token can control radios, reveal private data and shut down the process.
 
@@ -116,6 +116,8 @@ Airframes sharing is independent of `/api/marine/settings`. When both Airframes 
 `GET /api/status` includes `ship_alerts` with the latest 50 session events, suppression count and state. POST an object with only `through` set to the last displayed event ID to `/api/marine/alerts/acknowledge`. Later events stay unread. Unknown or expired IDs are rejected. Acknowledgement does not contact a provider. Ship watches run on fresh local AIS, not imports, own-vessel reports or replay.
 
 `/api/marine` returns `tracks`, `messages`, `fixes`, `profiles`, `active`, `remote` and provider status. Use `position_current` before plotting coordinates. Local AIS and imported positions are distinguished by `data_source`. Inspect the received time, channel and original NMEA on local reports, not on imported rows. Decoded fields vary by message type; absent values are not zero. Unrecognised application payloads can include `binary_hex` and `binary_bits`. Do not infer signal strength from a serial sentence.
+
+Each local MMSI has one track. `position_source`, `position_channel` and `position_received_at` identify the newest valid fix from a connected receiver, up to and including 600 seconds old. `receiver` and `channel` describe that fix when present, otherwise the latest report. `source_id` and `received_at` always describe the last accepted track report. If different, `last_report_receiver` and `last_report_channel` identify its receiver and channel. Selecting a backup fix does not increment `reports`. No current fix means no live movement fields. The selected `latest_report` is historical. Messages with `history_only: true` have an invalid or out-of-window JSON `rxuxtime` and do not update tracks, watches or partner feeds.
 
 Local messages may include `summary`, `weather`, `tide`, `sensors`, `closure` or `areas`. `weather.lower_bounds` lists readings at the encoded upper limit; `visibility_exceeded` marks a lower bound on visibility. The `fields` object retains decoder-level values, including unavailable codes. An imported position with `identity_source` names the fields supplied by local AIS. Use `position_received_at` for the fix, not `identity_received_at`.
 

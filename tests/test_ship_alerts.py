@@ -1,4 +1,5 @@
 """Offline checks for vessel watches, decoding and bounded local notifications."""
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -182,6 +183,42 @@ class ShipAlertTests(unittest.TestCase):
         self.assertIn('raw_nmea', selected['selected_details'])
         self.assertEqual(selected['tracks'][0]['reports'], 2)
         self.assertFalse(selected['tracks'][0]['position_current'])
+
+    def test_ship_panel_follows_the_connected_fix_without_replaying_messages(self):
+        owner = self.service.sources
+        owner.configure([dict(self.profile, name='West'),
+                         dict(self.profile, name='East', serial_port='COM6', id='aabbccdd')])
+        west, east = [_ProfileWorker(owner, profile) for profile in owner.settings()['profiles']]
+        owner._workers = {worker.profile['id']: worker for worker in (west, east)}
+        west_port, east_port = BytesIO(), BytesIO()
+        west._set_connection(west_port)
+        east._set_connection(east_port)
+        self.configure(enabled=True, mmsi='366967102')
+        sent = []
+        owner.marine_output = lambda source, lines: sent.append((source, lines))
+        west._consume_line(_class_a(latitude_raw=600000).encode())
+        east._consume_line(_frame(18, '0' * 130, identity=366967102, channel='B').encode())
+        west._consume_line(_type5().encode())
+
+        def selected():
+            return self.controller.execute('/api/marine?mmsi=366967102').data
+
+        feed = selected()
+        row, = feed['tracks']
+        self.assertEqual((row['receiver'], row['latitude'], row['channel']), ('East', 0, 'B'))
+        self.assertIn('Last report receiver: West', feed['selected_details'])
+        east._remove_connection(east_port)
+        row, = selected()['tracks']
+        self.assertEqual((row['receiver'], row['latitude'], row['channel']), ('West', 1, 'A'))
+        self.assertEqual((row['reports'], row['name']), (3, 'PACIFIC STAR'))
+        east._set_connection(east_port)
+        self.assertEqual(selected()['tracks'][0]['latitude'], 1)
+        east._remove_connection(east_port)
+        west._remove_connection(west_port)
+        feed = selected()
+        self.assertFalse(feed['tracks'][0]['position_current'])
+        self.assertNotIn('navigation_status_name', feed['tracks'][0])
+        self.assertEqual((len(sent), len(feed['messages']), len(self.events())), (3, 3, 1))
 
     def test_corrupt_preferences_fail_closed(self):
         path = self.directory / 'marine.private-alerts.json'

@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 
 from frw.config import ConfigError, Settings, protect
+from frw.ais_reports import AISReceiver
 from frw.control import Controller
 from frw.marine_exchange import MarineExchange, _position, _send, fetch_aishub
 from frw.runtime import Receiver
@@ -364,6 +365,19 @@ class ExchangeTests(unittest.TestCase):
             for field in ('rate_of_turn_deg_per_min', 'position_accuracy', 'speed_over_ground_knots',
                           'course_over_ground_deg', 'draught_metres', 'eta_utc'):
                 self.assertNotIn(field, row)
+
+    def test_overlay_waits_until_all_local_receivers_lose_the_ship(self):
+        service = MarineExchange(self.directory, clock=lambda: self.now)
+        service._rows = [_position(self.position, self.now, False)]
+        receiver = AISReceiver()
+        for offset, source in enumerate(('west', 'east')):
+            receiver.feed_nmea(_class_a(987654321), source, self.now - 2 + offset)
+        receiver.reset_source('east')
+        local = service.overlay({'tracks': receiver.tracks(self.now)})
+        self.assertEqual((local['remote'], local['tracks'][0]['data_source']), (0, 'AIS'))
+        receiver.reset_source('west')
+        remote = service.overlay({'tracks': receiver.tracks(self.now)})
+        self.assertEqual((remote['remote'], remote['tracks'][0]['data_source']), (1, 'AISHub'))
 
     def test_overlay_retains_local_identity_not_expired_movement_or_channel(self):
         service = MarineExchange(self.directory, clock=lambda: self.now)

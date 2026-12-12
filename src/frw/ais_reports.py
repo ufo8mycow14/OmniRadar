@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Hashable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import re
 import time
@@ -23,11 +23,27 @@ _MAX_ASSEMBLIES = 256
 _MAX_VESSELS = 20_000
 _FRAGMENT_TTL = 30.0
 _VESSEL_TTL = 6 * 60 * 60
+_FIX_TTL = 600
+_MAX_FIXES = 8
+_FIX_FIELDS = frozenset((
+    'latitude', 'longitude', 'position_accuracy', 'altitude_metres', 'course_over_ground_deg',
+    'speed_over_ground_knots', 'heading_deg', 'rate_of_turn_deg_per_min', 'navigation_status',
+    'navigation_status_name',
+))
+_DETAIL_FIELDS = ('fields', 'raw_nmea', 'xng_details')
+_XNG_ALIASES = {
+    'lat': 'latitude', 'lon': 'longitude', 'sog_kt': 'speed_over_ground_knots',
+    'cog_deg': 'course_over_ground_deg', 'heading_deg': 'heading_deg',
+    'nav_status': 'navigation_status_name', 'name': 'name', 'callsign': 'callsign',
+    'ship_type': 'ship_type', 'destination': 'destination', 'imo': 'imo',
+    'draught_m': 'draught_metres', 'to_bow': 'to_bow', 'to_stern': 'to_stern',
+    'to_port': 'to_port', 'to_starboard': 'to_starboard', 'aid_type': 'aid_type',
+}
 _XNG_RANGES = {
     'latitude': (-90, 90), 'longitude': (-180, 180), 'speed_over_ground_knots': (0, 102.2),
     'course_over_ground_deg': (0, 359.9), 'draught_metres': (0, 25.5),
 }
-_AssemblyKey = tuple[str, Hashable | None, str, str, str, str, int]
+_AssemblyKey = tuple[str, Hashable | None, str, str, str, str, int, bool]
 _Report = dict[str, Any]
 _SENTENCE = re.compile(
     r"^!(?P<talker>[A-Z0-9]{2})(?P<kind>VDM|VDO),"
@@ -42,6 +58,38 @@ class _Assembly:
     created: float
     fragments: dict[int, tuple[str, str]]
     fill_bits: int
+
+
+@dataclass(slots=True)
+class _Vessel:
+    latest: _Report = field(default_factory=dict)
+    fixes: dict[str, _Report] = field(default_factory=dict)
+
+    def current_fix(self, now: float, active: set[str] | None = None) -> _Report:
+        newest: _Report = {}
+        for source, fix in self.fixes.items():
+            if active is not None and source not in active:
+                continue
+            stamp = fix['position_received_at']
+            if 0 <= now - stamp <= _FIX_TTL and stamp >= newest.get('position_received_at', -1):
+                newest = fix
+        return newest
+
+    def record_position(self, report: _Report) -> None:
+        source = report['source_id']
+        previous = self.fixes.get(source)
+        if previous and previous['position_received_at'] > report['received_at']:
+            return
+        self.fixes.pop(source, None)
+        if 'latitude' not in report or 'longitude' not in report:
+            return
+        fix = {key: report[key] for key in _FIX_FIELDS if key in report}
+        fix.update(position_received_at=report['received_at'], position_source=source,
+                   position_channel=report['channel'], own_vessel=report['own_vessel'])
+        self.fixes[source] = fix
+        if len(self.fixes) > _MAX_FIXES:
+            oldest = min(self.fixes, key=lambda key: self.fixes[key]['position_received_at'])
+            self.fixes.pop(oldest)
 
 
 def _xor_checksum(sentence: str) -> int:
@@ -157,6 +205,47 @@ def _decode_payload(bits: str, originals: tuple[str, ...], received_at: float, s
     return report
 
 
+def _add_decoder_details(report: _Report, details: dict[str, Any]) -> None:
+    safe: _Report = {}
+    for key, value in details.items():
+        if len(safe) >= 64:
+            break
+        if not isinstance(key, str) or len(key) > 128:
+            continue
+        if isinstance(value, str) and len(value) <= 256:
+            safe[key] = value
+        elif isinstance(value, int) and -(1 << 63) <= value < (1 << 64):
+            safe[key] = value
+        elif isinstance(value, float) and math.isfinite(value):
+            safe[key] = value
+    if safe:
+        report['xng_details'] = safe
+    has_position = report['message_type'] in POSITION_TYPES and 'latitude' in report and 'longitude' in report
+    overrides: _Report = {}
+    for key, target in _XNG_ALIASES.items():
+        if target in _FIX_FIELDS and not has_position:
+            continue
+        value = safe.get(key)
+        if target in _XNG_RANGES:
+            minimum, maximum = _XNG_RANGES[target]
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and minimum <= value <= maximum:
+                overrides[target] = float(value)
+        elif target == 'heading_deg':
+            if type(value) is int and 0 <= value < 360:
+                overrides[target] = value
+        elif target == 'imo':
+            if isinstance(value, (int, str)) and re.fullmatch('[0-9]{1,10}', str(value)) and int(value) > 0:
+                overrides[target] = str(value)
+        elif isinstance(value, str) and value:
+            overrides[target] = value
+        elif type(value) is int and 0 <= value <= 999_999:
+            overrides[target] = value
+    if 'latitude' not in overrides or 'longitude' not in overrides:
+        overrides.pop('latitude', None)
+        overrides.pop('longitude', None)
+    report.update(overrides)
+
+
 class AISReceiver:
     """Decode AIS NMEA and documented AIS-catcher JSON into a vessel store."""
 
@@ -168,18 +257,15 @@ class AISReceiver:
         self.max_assemblies = max_assemblies
         self.max_vessels = max_vessels
         self._assemblies: OrderedDict[_AssemblyKey, _Assembly] = OrderedDict()
-        self._vessels: OrderedDict[str, _Report] = OrderedDict()
+        self._vessels: OrderedDict[str, _Vessel] = OrderedDict()
         self._next_sweep = 0.0
 
     def reset_source(self, source_id: str) -> None:
         for key in list(self._assemblies):
             if key[0] == source_id:
                 self._assemblies.pop(key)
-        for row in self._vessels.values():
-            if row.get('position_source', row['source_id']) == source_id:
-                for field in ('latitude', 'longitude', 'position_received_at', 'position_source',
-                              'speed_over_ground_knots', 'course_over_ground_deg', 'heading_deg'):
-                    row.pop(field, None)
+        for vessel in self._vessels.values():
+            vessel.fixes.pop(source_id, None)
 
     def feed_nmea(self, sentence: str, source_id: str = "default",
                   received_at: float | None = None) -> list[_Report]:
@@ -188,7 +274,8 @@ class AISReceiver:
         return [result[0]] if result and result[0] is not None else []
 
     def ingest_sentence(self, sentence: str, source_id: str, received_at: float | None, *,
-                        stream: Hashable | None = None, expected: tuple[str, int] | None = None
+                        stream: Hashable | None = None, expected: tuple[str, int] | None = None,
+                        details: object = None, history_only: bool = False
                         ) -> tuple[_Report | None, tuple[str, ...]] | None:
         """Return (vessel, original sentences), (None, ()) while pending, or None if invalid."""
         if not isinstance(sentence, str) or len(sentence) > _MAX_SENTENCE_LENGTH:
@@ -211,7 +298,7 @@ class AISReceiver:
         originals: tuple[str, ...] = (sentence,)
         if total > 1:
             key = (source_id, stream, match["talker"], match["kind"], match["channel"],
-                   match["sequence"], total)
+                   match["sequence"], total, history_only)
             if number == 1:
                 self._assemblies[key] = _Assembly(now, {}, 0)
             assembly = self._assemblies.get(key)
@@ -240,19 +327,24 @@ class AISReceiver:
             return None
         if expected is not None and expected != (report['mmsi'], report['message_type']):
             return None
+        if isinstance(details, dict):
+            _add_decoder_details(report, details)
+        if history_only:
+            report['history_only'] = True
+            return report, originals
         if report['message_type'] not in (*POSITION_TYPES, 5, 24):
             return report, originals
         return self._merge(report, now), originals
 
     def feed_json(self, payload: object, source_id: str = "default", received_at: float | None = None,
-                  *, stream: Hashable | None = None) -> list[_Report]:
+                  *, stream: Hashable | None = None, history_only: bool = False) -> list[_Report]:
         """Decode AIS-catcher and xng JSON using their original NMEA.
 
         AIS-catcher JSON has class ``AIS``, device ``AIS-catcher``, and an
         ``nmea`` array. xng's ``--json`` output is its canonical message
         envelope: ``mode=ais``, ``body.type=ais`` with ``nmea``, ``msg_type``,
         ``mmsi`` and optional decoded ``details``. NMEA is checksum-validated
-        in either case; xng's additional detail fields are merged afterwards.
+        in either case; xng details enrich only the matching decoded report.
         """
         if not isinstance(payload, dict):
             return []
@@ -283,87 +375,37 @@ class AISReceiver:
             if type(mmsi) is not int or not 1 <= mmsi <= 999_999_999 or type(kind) is not int or not 1 <= kind <= 27:
                 return []
             expected = (f'{mmsi:09d}', kind)
+        if not all(isinstance(sentence, str) for sentence in sentences):
+            return []
+        details = xng_body.get('details') if xng_body else None
         results = []
         for sentence in sentences:
-            if not isinstance(sentence, str):
-                return []
-            result = self.ingest_sentence(sentence, source_id, float(stamp), stream=stream, expected=expected)
+            result = self.ingest_sentence(sentence, source_id, float(stamp), stream=stream, expected=expected,
+                                          details=details, history_only=history_only)
             if result and result[0] is not None:
                 results.append(result[0])
-        if xng_body is not None:
-            details = xng_body.get("details")
-            if isinstance(details, dict):
-                aliases = {
-                    "lat": "latitude", "lon": "longitude", "sog_kt": "speed_over_ground_knots",
-                    "cog_deg": "course_over_ground_deg", "heading_deg": "heading_deg",
-                    "nav_status": "navigation_status_name", "name": "name", "callsign": "callsign",
-                    "ship_type": "ship_type", "destination": "destination", "imo": "imo",
-                    "draught_m": "draught_metres", "to_bow": "to_bow", "to_stern": "to_stern",
-                    "to_port": "to_port", "to_starboard": "to_starboard", "aid_type": "aid_type",
-                }
-                for row in results:
-                    safe_details: dict[str, str | int | float | bool] = {}
-                    # Keep only scalar, bounded decoder details; these include
-                    # xng's additional AIS application/static fields without
-                    # allowing nested arbitrary objects into the vessel view.
-                    for key, value in details.items():
-                        if not isinstance(key, str) or len(safe_details) >= 64:
-                            continue
-                        if isinstance(value, str) and len(value) <= 256:
-                            safe_details[key] = value
-                        elif isinstance(value, int) and -(1 << 63) <= value < (1 << 64):
-                            safe_details[key] = value
-                        elif isinstance(value, float) and math.isfinite(value):
-                            safe_details[key] = value
-                    if safe_details:
-                        row["xng_details"] = safe_details
-                    for key, output_key in aliases.items():
-                        value = details.get(key)
-                        if output_key in _XNG_RANGES:
-                            minimum, maximum = _XNG_RANGES[output_key]
-                            if isinstance(value, (int, float)) and not isinstance(value, bool) and minimum <= value <= maximum:
-                                row[output_key] = float(value)
-                        elif output_key == 'heading_deg':
-                            if type(value) is int and 0 <= value < 360:
-                                row[output_key] = value
-                        elif output_key == "imo":
-                            if isinstance(value, (int, str)) and not isinstance(value, bool):
-                                text_value = str(value)
-                                if text_value.isdigit() and len(text_value) <= 10 and int(text_value) > 0:
-                                    row[output_key] = text_value
-                        elif isinstance(value, str) and value:
-                            row[output_key] = value[:256]
-                        elif isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 999_999:
-                            row[output_key] = value
-                    lat, lon = row.get("latitude"), row.get("longitude")
-                    if (not isinstance(lat, (int, float)) or not -90 <= lat <= 90
-                            or not isinstance(lon, (int, float)) or not -180 <= lon <= 180):
-                        row.pop("latitude", None)
-                        row.pop("longitude", None)
-                    stored = self._vessels.get(row["mmsi"])
-                    if stored is not None and row['message_type'] in (*POSITION_TYPES, 5, 24):
-                        stored.update(row)
         return results
 
     def snapshot(self, now: float | None = None) -> list[_Report]:
         self._next_sweep = 0
-        self._purge(time.time() if now is None else now)
-        return [deepcopy(row) for row in self._vessels.values()]
+        stamp = time.time() if now is None else now
+        self._purge(stamp)
+        return [deepcopy({**vessel.latest, **vessel.current_fix(stamp)}) for vessel in self._vessels.values()]
 
-    def tracks(self, now: float, limit: int = _MAX_VESSELS, *, selected: str = '') -> list[_Report]:
+    def tracks(self, now: float, limit: int = _MAX_VESSELS, *, selected: str = '',
+               active: set[str] | None = None) -> list[_Report]:
         self._purge(now)
         tracks = []
-        for row in reversed(self._vessels.values()):
+        for vessel in reversed(self._vessels.values()):
+            row = vessel.latest
             if not 0 <= now - row['last_seen'] <= self.vessel_ttl:
                 continue
-            track = {key: value for key, value in row.items() if key not in ('fields', 'raw_nmea', 'xng_details')}
+            track = {key: value for key, value in row.items() if key not in _DETAIL_FIELDS}
             if selected == row['mmsi']:
-                track['latest_report'] = {key: deepcopy(row[key]) for key in ('fields', 'raw_nmea', 'xng_details') if key in row}
-            track['position_current'] = ('latitude' in track and 'longitude' in track and
-                                         0 <= now - track.get('position_received_at', -1000) <= 600)
-            if not track['position_current']:
-                for key in ('latitude', 'longitude', 'course_over_ground_deg', 'speed_over_ground_knots', 'heading_deg'):
-                    track.pop(key, None)
+                track['latest_report'] = {key: deepcopy(row[key]) for key in _DETAIL_FIELDS if key in row}
+            fix = vessel.current_fix(now, active)
+            track.update(fix)
+            track['position_current'] = bool(fix)
             tracks.append(track)
             if len(tracks) >= limit:
                 break
@@ -371,40 +413,42 @@ class AISReceiver:
 
     def _merge(self, report: _Report, now: float) -> _Report:
         mmsi = report["mmsi"]
-        previous = self._vessels.get(mmsi, {}).copy()
-        previous.pop('xng_details', None)
-        if report['message_type'] in POSITION_TYPES:
-            for key in ('speed_over_ground_knots', 'course_over_ground_deg', 'heading_deg',
-                        'rate_of_turn_deg_per_min', 'navigation_status', 'navigation_status_name',
-                        'latitude', 'longitude', 'position_received_at', 'position_source', 'altitude_metres'):
-                previous.pop(key, None)
-        merged = {**previous, **report, 'last_seen': now, 'first_seen': previous.get('first_seen', now),
-                  'reports': previous.get('reports', 0) + 1}
-        if "latitude" in report and "longitude" in report:
-            merged["position_received_at"] = now
-            merged['position_source'] = report['source_id']
-        elif "position_received_at" in previous:
-            merged["position_received_at"] = previous["position_received_at"]
+        vessel = self._vessels.get(mmsi)
+        if vessel is None:
+            vessel = _Vessel()
+            self._vessels[mmsi] = vessel
+        latest = vessel.latest
+        latest.pop('xng_details', None)
+        latest.update((key, value) for key, value in report.items() if key not in _FIX_FIELDS)
+        latest.setdefault('first_seen', now)
+        latest['last_seen'] = max(now, latest.get('last_seen', now))
+        latest['reports'] = latest.get('reports', 0) + 1
         if any(key in report for key in ("name", "callsign", "ship_type", "destination")):
-            merged["identity_received_at"] = now
-        elif "identity_received_at" in previous:
-            merged["identity_received_at"] = previous["identity_received_at"]
-        self._vessels[mmsi] = merged
+            latest['identity_received_at'] = now
+        event = {**latest, **report}
+        if report['message_type'] in POSITION_TYPES:
+            vessel.record_position(report)
+            if 'latitude' in report and 'longitude' in report:
+                event.update(position_received_at=now, position_source=report['source_id'])
+        else:
+            fix = vessel.fixes.get(report['source_id'])
+            if fix and fix['own_vessel'] == report['own_vessel'] and 0 <= now - fix['position_received_at'] <= _FIX_TTL:
+                event.update(fix)
         self._vessels.move_to_end(mmsi)
         while len(self._vessels) > self.max_vessels:
             self._vessels.popitem(last=False)
-        return deepcopy(merged)
+        return deepcopy(event)
 
     def _purge(self, now: float) -> None:
         for key, assembly in list(self._assemblies.items()):
             if not 0 <= now - assembly.created <= self.fragment_ttl:
                 self._assemblies.pop(key, None)
         if now >= self._next_sweep:
-            for identity in [identity for identity, row in self._vessels.items() if now - row['last_seen'] > self.vessel_ttl]:
+            for identity in [key for key, vessel in self._vessels.items() if now - vessel.latest['last_seen'] > self.vessel_ttl]:
                 self._vessels.pop(identity)
             self._next_sweep = now + min(30.0, self.vessel_ttl)
         while self._vessels:
             oldest = next(iter(self._vessels.values()))
-            if now - oldest['last_seen'] <= self.vessel_ttl:
+            if now - oldest.latest['last_seen'] <= self.vessel_ttl:
                 break
             self._vessels.popitem(last=False)

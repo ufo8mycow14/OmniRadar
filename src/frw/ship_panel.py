@@ -36,8 +36,14 @@ def describe_tracks(feed: dict[str, Any], station: tuple[float | None, float | N
     for row in feed['tracks']:
         row['vessel'] = vessel_name(row)
         row['position'] = 'Current' if row['position_current'] else 'No current fix'
-        if row.get('source_id') in profiles:
-            row['receiver'] = profiles[row['source_id']]
+        source = row.get('position_source', row.get('source_id'))
+        if source in profiles:
+            row['receiver'] = profiles[source]
+        if source != row.get('source_id') and row.get('source_id') in profiles:
+            row['last_report_receiver'] = profiles[row['source_id']]
+        if 'position_channel' in row and row['position_channel'] != row.get('channel'):
+            row['last_report_channel'] = row['channel']
+            row['channel'] = row['position_channel']
         if row['position_current']:
             vector = distance_bearing(station, row)
             if vector:
@@ -67,12 +73,12 @@ def detail_text(row: dict[str, Any], messages: list[dict[str, Any]]) -> str:
         ('Identity', 'vessel mmsi callsign imo ship_type target emergency own_vessel'),
         ('Position & movement', 'position latitude longitude range_nm bearing_deg speed_over_ground_knots course_over_ground_deg heading_deg rate_of_turn_deg_per_min navigation_status_name navigation_status position_utc'),
         ('Voyage & dimensions', 'destination eta length_m beam_m draught_metres to_bow to_stern to_port to_starboard'),
-        ('Reception', 'data_source receiver channel title message_type reports first_utc last_utc identity_source identity_utc'),
+        ('Reception', 'data_source receiver channel title last_report_receiver last_report_channel message_type reports first_utc last_utc identity_source identity_utc'),
     )
     labels = dict(COLUMNS)
     lines: list[str] = []
     shown = {'source_id', 'position_source', 'first_seen', 'last_seen', 'received_at', 'position_received_at',
-             'identity_received_at', 'position_current', 'utc', 'latest_report'}
+             'identity_received_at', 'position_current', 'position_channel', 'utc', 'latest_report'}
     for title, fields in groups:
         values = []
         for key in fields.split():

@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from frw.ais_reports import AISReceiver
 from frw.airframes_upload import encode_payload
-from frw.radio_sources import RadioSources, _ProfileWorker, _LineFramer, validate_profile
+from frw.radio_sources import MAX_PROFILES, RadioSources, _ProfileWorker, _LineFramer, validate_profile
 
 _ASCII6 = "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^- !\"#$%&'()*+,-./0123456789:;<=>?"
 
@@ -305,6 +305,105 @@ class AISReportTests(unittest.TestCase):
         self.assertEqual(static["callsign"], "WDA1234")
         self.assertEqual(static["ship_type"], 70)
         self.assertEqual(receiver.snapshot(now=130.0)[0]["last_seen"], 130.0)
+
+    def test_reset_or_unavailable_position_only_removes_the_reporting_receiver(self):
+        for loss in ('reset', 'unavailable'):
+            with self.subTest(loss=loss):
+                receiver = AISReceiver()
+                receiver.feed_nmea(_class_a(latitude_raw=600000), 'west', 100)
+                receiver.feed_nmea(_frame(18, '0' * 130, identity=366967102, channel='B'), 'east', 101)
+                receiver.feed_nmea(_type5(), 'west', 102)
+                newest, = receiver.tracks(102)
+                self.assertEqual((newest['latitude'], newest['position_source']), (0, 'east'))
+                self.assertNotIn('navigation_status_name', newest)
+                if loss == 'reset':
+                    receiver.reset_source('east')
+                else:
+                    invalid, = receiver.feed_nmea(_class_a(latitude_raw=91 * 600000), 'east', 103)
+                    self.assertNotIn('latitude', invalid)
+                track, = receiver.tracks(700)
+                self.assertTrue(track['position_current'])
+                self.assertEqual((track['name'], track['latitude'], track['position_source'], track['position_received_at']),
+                                 ('PACIFIC STAR', 1, 'west', 100))
+                self.assertEqual((track['speed_over_ground_knots'], track['heading_deg']), (12.5, 90))
+                self.assertEqual(receiver.snapshot(700)[0]['position_source'], 'west')
+                self.assertFalse(receiver.tracks(700.01)[0]['position_current'])
+
+    def test_no_current_fix_exposes_no_movement_but_preserves_last_report(self):
+        for sentence in (_class_a(), _frame(9, '0' * 130, identity=366967102)):
+            receiver = AISReceiver()
+            receiver.feed_nmea(sentence, 'west', 100)
+            self.assertTrue(receiver.tracks(700)[0]['position_current'])
+            for now in (701, 702):
+                track, = receiver.tracks(now, selected='366967102')
+                self.assertFalse(track['position_current'])
+                self.assertEqual(track['latest_report']['raw_nmea'], sentence)
+                for field in ('latitude', 'longitude', 'position_source', 'position_received_at', 'position_channel',
+                              'speed_over_ground_knots', 'course_over_ground_deg', 'heading_deg', 'position_accuracy',
+                              'navigation_status', 'navigation_status_name', 'rate_of_turn_deg_per_min', 'altitude_metres'):
+                    self.assertNotIn(field, track)
+                receiver.reset_source('west')
+
+    def test_xng_position_overrides_belong_only_to_that_verified_fix(self):
+        receiver = AISReceiver()
+
+        def submit(kind, sentence, source, stamp, **details):
+            envelope = dict(mode='ais', body=dict(type='ais', msg_type=kind, mmsi=366967102,
+                                                   nmea=[sentence], details=details))
+            return receiver.feed_json(envelope, source, stamp)[0]
+
+        submit(1, _class_a(), 'west', 100, lat=4.5, lon=5.25, sog_kt=14.8, nav_status='Sailing')
+        receiver.feed_nmea(_class_a(), 'east', 101)
+        submit(5, _type5(), 'west', 102, lat=77, lon=88, sog_kt=50, nav_status='Moored', destination='PORT')
+        self.assertEqual(receiver.tracks(103)[0]['speed_over_ground_knots'], 12.5)
+        receiver.reset_source('east')
+        track, = receiver.tracks(103)
+        self.assertEqual((track['latitude'], track['longitude'], track['speed_over_ground_knots'],
+                          track['navigation_status_name'], track['destination']), (4.5, 5.25, 14.8, 'Sailing', 'PORT'))
+        submit(1, _class_a(latitude_raw=91 * 600000), 'west', 104, lat=21, lon=22)
+        self.assertFalse(receiver.tracks(104)[0]['position_current'])
+
+    def test_latest_arrival_wins_ties_and_eviction_drops_all_fixes(self):
+        receiver = AISReceiver(max_vessels=1)
+        for source in ('west', 'east', 'west'):
+            receiver.feed_nmea(_class_a(), source, 10)
+            self.assertEqual(receiver.tracks(10)[0]['position_source'], source)
+        receiver.feed_nmea(_class_a(123456789), 'other', 11)
+        receiver.feed_nmea(_type5(), 'west', 12)
+        self.assertFalse(receiver.tracks(12)[0]['position_current'])
+
+    def test_receiver_capacity_and_late_reports_preserve_the_newest_fixes(self):
+        receiver = AISReceiver()
+        for index in range(MAX_PROFILES + 1):
+            receiver.feed_nmea(_class_a(latitude_raw=index * 600000), str(index), 100 + index)
+        self.assertFalse(receiver.tracks(120, active={'0'})[0]['position_current'])
+        receiver.feed_nmea(_class_a(latitude_raw=0), '1', 99)
+        for index in range(MAX_PROFILES, 0, -1):
+            track, = receiver.tracks(120)
+            self.assertEqual((track['position_source'], track['latitude']), (str(index), index))
+            receiver.reset_source(str(index))
+        self.assertFalse(receiver.tracks(120)[0]['position_current'])
+
+    def test_history_and_live_json_cannot_complete_each_others_fragments(self):
+        receiver = AISReceiver()
+        payload = _type5().split(',')[5]
+        first = _sentence(payload[:40], total=2, sequence='2')
+        second = _sentence(payload[40:], total=2, number=2, sequence='2', fill=2)
+        envelope = {'class': 'AIS', 'device': 'AIS-catcher'}
+        self.assertFalse(receiver.feed_json(dict(envelope, nmea=[first]), 'west', 100, history_only=True))
+        self.assertFalse(receiver.feed_json(dict(envelope, nmea=[second]), 'west', 101))
+        historical, = receiver.feed_json(dict(envelope, nmea=[second]), 'west', 102, history_only=True)
+        self.assertEqual(historical['name'], 'PACIFIC STAR')
+        self.assertTrue(historical['history_only'])
+        self.assertFalse(receiver.tracks(103))
+
+    def test_own_position_is_not_relabelled_by_a_received_identity(self):
+        receiver = AISReceiver()
+        receiver.feed_nmea(_frame(1, '0' * 130, identity=366967102, kind='VDO'), 'own', 100)
+        report, = receiver.feed_nmea(_type5(), 'west', 101)
+        self.assertFalse(report['own_vessel'])
+        self.assertNotIn('latitude', report)
+        self.assertTrue(receiver.tracks(102)[0]['own_vessel'])
 
     def test_multipart_assembly_uses_source_channel_and_sequence(self):
         sentence = _type5()

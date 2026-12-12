@@ -12,7 +12,7 @@ from io import BytesIO
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from frw.radio_sources import MAX_LINE_BYTES, MAX_PROFILES, RadioSourceError, RadioSources, validate_profile
+from frw.radio_sources import MAX_LINE_BYTES, MAX_PROFILES, RadioSourceError, RadioSources, _ProfileWorker, validate_profile
 from test_ais_reports import _class_a
 
 
@@ -332,6 +332,29 @@ class RadioSourceTests(unittest.TestCase):
             outgoing, = sent
             self.assertEqual(outgoing["protocol"], "ais")
             self.assertEqual(outgoing["payload"]["msgs"][0]["nmea"], [line])
+
+    def test_stale_json_is_history_only_and_cannot_displace_live_ais(self):
+        with tempfile.TemporaryDirectory() as directory:
+            alerts = []
+            manager = self.make_sources(directory, ship_alert=alerts.append)
+            profile = validate_profile(_profile(protocol='ais'))
+            envelope = {'class': 'AIS', 'device': 'AIS-catcher', 'nmea': [_class_a(latitude_raw=600000)]}
+            self.assertTrue(manager._accept(profile, envelope))
+            for stamp in (10, True, time.time() + 3600):
+                self.assertTrue(manager._accept(profile, dict(envelope, rxuxtime=stamp, nmea=[_class_a()])))
+            self.assertEqual(len(manager.marine_snapshot()), 4)
+            self.assertEqual(len(alerts), 1)
+            self.assertEqual(manager.ais_receiver.tracks(time.time())[0]['latitude'], 1)
+
+    def test_managed_ais_decoder_restart_needs_a_fresh_fix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = self.make_sources(directory, decoder_resolver=lambda *_: ['xng', 'listen'],
+                                        popen_factory=lambda *args, **kwargs: _Process())
+            profile = _profile(source='decoder', protocol='ais')
+            manager.ais_receiver.feed_nmea(_class_a(), profile['id'])
+            worker = _ProfileWorker(manager, profile)
+            worker._run_decoder()
+            self.assertFalse(manager.ais_receiver.tracks(time.time())[0]['position_current'])
 
     def test_sonde_stays_out_of_aircraft_identity_matching(self):
         with tempfile.TemporaryDirectory() as directory:
