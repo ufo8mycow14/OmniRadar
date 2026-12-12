@@ -148,7 +148,7 @@
     const keyState = element(doc, 'p', '', 'muted');
     keyState.id = 'airframes-key-state';
     keyForm.append(keyLabel, keyRow, keyState);
-    const accountLinks = element(doc, 'p', undefined, 'airframes-links');
+    const accountLinks = element(doc, 'p', undefined, 'account-links');
     const dashboard = element(doc, 'a', 'Airframes dashboard');
     dashboard.href = 'https://app.airframes.io/user/dashboard';
     dashboard.target = '_blank';
@@ -162,7 +162,7 @@
     claim.target = '_blank';
     claim.rel = 'noopener noreferrer';
     const claimHelp = element(doc, 'p', 'After your first live report, open the claim page from the same public internet address as this receiver so Airframes can associate the station with your account.', 'muted');
-    accountLinks.append(dashboard, doc.createTextNode(' · '), keys, doc.createTextNode(' · '), claim);
+    accountLinks.append(dashboard, keys, claim);
     account.append(description, sharingLabel, lookupLabel, keyForm, accountLinks, claimHelp);
 
     const sources = element(doc, 'section', undefined, 'card airframes-sources');

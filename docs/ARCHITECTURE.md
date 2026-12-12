@@ -52,6 +52,10 @@ flowchart LR
 
 ## Three map views, one position
 
+The native map tests the pointer against the painted centres, after projection and altitude adjustment. Each symbol has a 44 × 44 logical-pixel target. The nearest centre wins; equal distances follow reverse paint order. Aircraft labels are a fallback. For 64 or more visible ships, the first lookup builds a grid with 44-pixel cells. Subsequent lookups examine at most four cells. Redraws and filter or view changes invalidate the grid. This is a display index, not a second receiver cache.
+
+The browser uses one Leaflet icon builder for aircraft, FLARM and ships. It compensates for the Map 3D vertical scale in the marker size and anchor so the focus rectangle rises with the aircraft. The coordinates and trail remain at ground level. Crowded or overlapping positions can also be selected from the lists.
+
 Traffic selection is separate from the projection. Entering Sea selects Marine Radar once; a feed refresh never resets the display. Leaving Sea restores the earlier Air or Air + sea view. The desktop and browser keep those preferences locally. No display choice starts an input or shares observations.
 
 Marine WX reads one summary from the same local AIS snapshot as the ship list. A monotonic expiry keeps the card independent of clock changes and message list churn. The station reports disconnection rather than implying new measurements. No provider request or sharing queue is involved. The desktop airport card separately caches observations by ICAO code. Automatic requests are spaced ten minutes apart per listed airport; an explicit refresh bypasses that wait. A late reply cannot replace the newly selected airport’s reading.

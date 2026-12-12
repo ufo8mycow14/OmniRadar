@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "work/applibs")]
 
 from frw.config import Settings, validate
-from frw.runtime import Receiver
+from frw.runtime import Receiver, _RadarcapeFrame
 
 
 class RadarcapeRuntimeTests(unittest.TestCase):
@@ -54,23 +54,41 @@ class RadarcapeRuntimeTests(unittest.TestCase):
             "receiver": "radarcape-http", "host": "radarcape.local", "input_port": 80,
         })
         receiver.state = "receiving"
-        receiver.radarcape_error = ""
         receiver.radarcape_report_first_seen = {}
-        receiver.radarcape_updated_at = time.time() - 20
-        receiver.radarcape_aircraft = [{
+        observed = 1700000000.0
+        receiver._radarcape_frame = _RadarcapeFrame(({
             "icao": "ABC123", "latitude": 1.0, "longitude": 2.0,
             "position_age_seconds": 8.0, "age_seconds": 4.0,
             "source": "Radarcape ADS-B",
-        }]
-        rows = receiver._radarcape_snapshot()["aircraft"]
+        },), observed)
+        with patch('frw.runtime.time.time', return_value=observed + 20):
+            rows = receiver._radarcape_snapshot()["aircraft"]
         self.assertEqual(rows[0]["icao"], "ABC123")
         self.assertEqual(rows[0]["seen"], 24.0)
 
-        receiver.radarcape_updated_at = time.time() - 24
-        stale_position, = receiver._radarcape_snapshot()["aircraft"]
+        with patch('frw.runtime.time.time', return_value=observed + 24):
+            stale_position, = receiver._radarcape_snapshot()["aircraft"]
         self.assertEqual(stale_position["icao"], "ABC123")
         self.assertNotIn("latitude", stale_position)
         self.assertNotIn("longitude", stale_position)
+
+    def test_radarcape_refresh_cannot_mix_positions_and_timestamps(self):
+        receiver = object.__new__(Receiver)
+        receiver.settings = SimpleNamespace(value={
+            'receiver': 'radarcape-http', 'host': 'radarcape.local', 'input_port': 80,
+        })
+        receiver.state = 'receiving'
+        receiver._radarcape_frame = _RadarcapeFrame(({'icao': 'ABC123', 'age_seconds': 0},), 100)
+
+        def refresh():
+            receiver._radarcape_frame = _RadarcapeFrame(error='No response')
+            return 101
+
+        with patch('frw.runtime.time.time', side_effect=refresh):
+            before = receiver._radarcape_snapshot()
+        self.assertEqual((before['updated_at'], before['error'], before['aircraft'][0]['seen']), (100, '', 1))
+        after = receiver._radarcape_snapshot()
+        self.assertEqual((after['updated_at'], after['error'], after['aircraft']), (None, 'No response', []))
 
     def test_repeated_untimed_snapshot_ages_from_first_observation(self):
         receiver = object.__new__(Receiver)
@@ -98,10 +116,13 @@ class RadarcapeRuntimeTests(unittest.TestCase):
             try:
                 with patch("frw.radarcape.fetch_aircraft", return_value=[report]):
                     receiver.start()
-                    deadline = time.time() + 2
-                    while time.time() < deadline and not receiver.radarcape_aircraft:
-                        time.sleep(0.01)
+                    deadline = time.monotonic() + 10
                     status = receiver.snapshot()
+                    while not status['radarcape']['aircraft'] and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                        status = receiver.snapshot()
+                    self.assertTrue(status['radarcape']['aircraft'], 'No complete Radarcape snapshot arrived')
+                    self.assertIsNotNone(status['radarcape']['updated_at'])
                     self.assertEqual(status["radarcape"]["aircraft"][0]["icao"], "ABC123")
                     self.assertEqual(status["aircraft"], [])
                     self.assertEqual(receiver.outputs, {})

@@ -1,5 +1,14 @@
 # Changes
 
+## 2.3.7 — Select nearby ships and aircraft · 13 December 2026
+
+- **fix(map):** When a vessel and an aircraft are close together, desktop clicks now select the nearest symbol within reach rather than always choosing the aircraft. The topmost symbol wins an exact tie. Aircraft labels still open details outside the symbol targets.
+- **fix(receiver):** Publish read-only Radarcape aircraft, timestamp and error together so a refresh cannot pair new positions with an older timestamp. Release test sockets and settings overrides even if a desktop test fails to initialise.
+- **fix(usb):** Keep saved frequencies, channels, sample rate and gain when editing a managed air or sea decoder. A missing USB receiver no longer silently selects the first connected unit. Select a replacement explicitly or keep the existing identity.
+- **perf(map):** Search nearby cells in dense ship displays. Discard the index whenever the visible positions change.
+- **fix(web):** Keep 44 by 44 pixel targets centred on aircraft, FLARM and AIS symbols, including raised aircraft in Map 3D. Enlarge separate provider account links and keep the original INI field visible on keyboard focus.
+- **test(map):** Cover air and sea selection in all three views, dense ship overlap, display changes, small targets and altitude offsets. Receiver settings, sharing and API contracts are unchanged.
+
 ## 2.3.6 — Keep ships visible across receiver changes · 13 December 2026
 
 - **fix(ais):** Keep a position per receiver for each MMSI. If a receiver drops out, use the newest valid position from another connected receiver before looking for an imported position. Do not replay alerts or uploads.

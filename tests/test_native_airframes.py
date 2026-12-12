@@ -67,6 +67,47 @@ class NativeAirframesTests(unittest.TestCase):
         finally:
             dialog.close()
 
+    def test_editing_a_radio_name_preserves_saved_tuning(self):
+        for protocol, centre in (("ais", 162_000_000), ("acars", 132_000_000)):
+            with self.subTest(protocol=protocol):
+                settings = {"protocol": protocol, "name": "Receiver", "source": "decoder",
+                            "decoder_id": "xng", "device_index": 0, "frequency_hz": centre,
+                            "channels": [centre - 25_000, centre + 25_000],
+                            "sample_rate": 1_200_000, "gain": 65.5}
+                dialog = RadioProfileDialog(settings, decoder_catalog(), devices=[{"index": 0}])
+                try:
+                    dialog.name.setText("Renamed")
+                    dialog._validate()
+                    self.assertTrue(dialog.result())
+                    saved = dialog.profile()
+                    for key, value in settings.items():
+                        self.assertEqual(saved[key], "Renamed" if key == "name" else value, key)
+                finally:
+                    dialog.close()
+
+    def test_absent_or_edited_usb_identity_never_picks_the_first_device(self):
+        saved_key = "rtl:" + "a" * 64
+        present_key = "rtl:" + "b" * 64
+        present = {"index": 1, "device_key": present_key}
+        profile = {"protocol": "ais", "name": "Sea", "source": "decoder", "decoder_id": "xng",
+                   "device_key": saved_key, "device_index": "serial:ORIGINAL"}
+        for inventory in ([], [present]):
+            with self.subTest(count=len(inventory)):
+                dialog = RadioProfileDialog(profile, decoder_catalog(), devices=inventory, stable_key_supported=True)
+                try:
+                    self.assertTrue(dialog.device.isEnabled())
+                    self.assertEqual(dialog.profile()["device_key"], saved_key)
+                    self.assertEqual(dialog.profile()["device_index"], "serial:ORIGINAL")
+                    if inventory:
+                        dialog.device.setCurrentIndex(0)
+                        self.assertEqual(dialog.profile()["device_key"], present_key)
+                        self.assertEqual(dialog.profile()["device_index"], 1)
+                    dialog.device.setEditText("serial:OTHER")
+                    self.assertIsNone(dialog.profile()["device_key"])
+                    self.assertEqual(dialog.profile()["device_index"], "serial:OTHER")
+                finally:
+                    dialog.close()
+
     def test_external_network_template_uses_user_supplied_local_port(self):
         catalog = [
             {"id": "xng", "decoder_id": "xng", "protocol": "iridium", "source": "decoder",

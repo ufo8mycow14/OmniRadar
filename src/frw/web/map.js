@@ -207,15 +207,18 @@ const FrwMap=(()=>{
       if(text){const line=document.createElement('span');line.textContent=text;label.append(line);}
     }
     content.append(svg,label);
-    return L.divIcon({html:content,className:'aircraft-map-icon atc-return'+(chosen?' is-selected':''),iconSize:[36,36],iconAnchor:[18,18]});
+    return trackIcon(content,'aircraft-map-icon atc-return'+(chosen?' is-selected':''));
   }
-  function raiseTrack(content,row){
-    if(flatRadar||row.on_ground||!Number.isFinite(row.altitude)||row.altitude<=0)return;
-    const rise=Math.min(108,row.altitude/400);
-    content.style.top=`-${rise/0.8}px`;
-    const stem=document.createElement('span');
-    stem.className='altitude-stem';stem.setAttribute('aria-hidden','true');
-    stem.style.height=`${rise}px`;content.append(stem);
+  function trackIcon(content,className,row){
+    const scale=flatRadar?1:0.8;
+    const rise=!flatRadar&&row&&!row.on_ground&&Number.isFinite(row.altitude)&&row.altitude>0?Math.min(108,row.altitude/400):0;
+    if(rise){
+      const stem=document.createElement('span');
+      stem.className='altitude-stem';stem.setAttribute('aria-hidden','true');
+      stem.style.height=`${rise}px`;content.append(stem);
+    }
+    return L.divIcon({html:content,className,iconSize:[44,44/scale],iconAnchor:[22,(22+rise)/scale],
+      tooltipAnchor:[0,-rise/scale],popupAnchor:[0,-(22+rise)/scale]});
   }
   function icon(row,chosen){
     const state=visual(row,chosen);
@@ -235,9 +238,7 @@ const FrwMap=(()=>{
     content.append(svg);
     const label=document.createElement('span');label.className='aircraft-map-label';label.textContent=(row.callsign||row.icao).trim();content.append(label);
     if(state.role){const tag=document.createElement('span');tag.className='aircraft-role-tag';tag.textContent=state.role.tag;content.append(tag);}
-    const iconSize=Math.max(36,(info?.size||28)+8);
-    raiseTrack(content,row);
-    return L.divIcon({html:content,className:'aircraft-map-icon'+(chosen?' is-selected':''),iconSize:[iconSize,iconSize],iconAnchor:[iconSize/2,iconSize/2],popupAnchor:[0,-iconSize/2]});
+    return trackIcon(content,'aircraft-map-icon'+(chosen?' is-selected':''),row);
   }
   function tooltipText(description){
     const label=document.createElement('span');label.textContent=description;return label;
@@ -254,10 +255,9 @@ const FrwMap=(()=>{
   }
   function flarmIcon(track,chosen){
     const content=document.createElement('div');content.className='aircraft-marker-content flarm-marker-content';
-    raiseTrack(content,track);
     const dot=document.createElement('span');dot.className='flarm-marker';dot.setAttribute('aria-hidden','true');content.append(dot);
     const label=document.createElement('span');label.className='aircraft-map-label';label.textContent='FLARM · '+String(track.callsign||track.registration||('Track '+String(track.id||'').slice(0,8))).slice(0,28);content.append(label);
-    return L.divIcon({html:content,className:'aircraft-map-icon flarm-map-icon'+(chosen?' is-selected':''),iconSize:[36,36],iconAnchor:[18,18]});
+    return trackIcon(content,'aircraft-map-icon flarm-map-icon'+(chosen?' is-selected':''),track);
   }
   function plotShips(){
     const visible=new Set(vessels.map(row=>row.mmsi));
@@ -280,7 +280,7 @@ const FrwMap=(()=>{
       const bearing=validAngle(row.heading_deg)?row.heading_deg:course;
       const speed=row.speed_over_ground_knots;
       const scopeMode=viewMode==='marine';
-      const key=[title,bearing,course,chosen,scopeMode,speed].join('|');
+      const key=[title,bearing,course,chosen,viewMode,speed].join('|');
       let entry=marine.get(identity);
       if(entry?.key===key)continue;
       const content=document.createElement('div');
@@ -301,7 +301,7 @@ const FrwMap=(()=>{
           Number.isFinite(speed)?`${speed.toFixed(1)} kt`:''].filter(Boolean).join(' · '):title;
         content.append(label);
       }
-      const icon=L.divIcon({html:content,className:'marine-icon',iconSize:[44,44],iconAnchor:[22,22]});
+      const icon=trackIcon(content,'marine-icon');
       if(!entry){
         const marker=L.marker([row.latitude,row.longitude],{icon,keyboard:true,title,alt:title,riseOnHover:true}).addTo(map);
         bindSelection(marker,()=>{selectedVessel=identity;plotShips();selectVessel?.(identity);});

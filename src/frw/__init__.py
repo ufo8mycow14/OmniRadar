@@ -1,6 +1,6 @@
 """Project identity shared by the desktop, help and packaging tools."""
 
-__version__ = '2.3.6'
+__version__ = '2.3.7'
 PRODUCT = 'OmniRadar'
 TAGLINE = 'Combining Land Air & Sea'
 AUTHOR = "Kieran O'Rourke"

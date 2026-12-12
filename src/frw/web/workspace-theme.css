@@ -303,13 +303,15 @@ body:has(#page-overview:not([hidden])) #airspace-map {
   transform-origin: top;
   transform: scaleY(.8);
 }
-[data-view="map3d"] :is(.aircraft-marker-content,.marine-marker,.leaflet-top) {
-  transform-origin: 50% 18px;
+[data-view="map3d"] :is(.aircraft-marker-content,.marine-marker) {
+  top: calc(50% - 22px);
+  transform-origin: 50% 22px;
   transform: scaleY(1.25);
 }
+[data-view="map3d"] .leaflet-top { transform: scaleY(1.25); transform-origin: top; }
 [data-view="map3d"] .leaflet-bottom { transform: scaleY(1.25); transform-origin: bottom; }
 .altitude-stem {
-  position: absolute; top: 18px; left: 17px; width: 2px; z-index: -1;
+  position: absolute; top: 22px; left: 21px; width: 2px; z-index: -1;
   background: #10475e; box-shadow: 0 0 0 1px white; pointer-events: none;
 }
 .altitude-stem::after {
@@ -330,7 +332,7 @@ body:has(#page-overview:not([hidden])) #airspace-map[data-view="atc"] { backgrou
   filter: grayscale(1) invert(1) sepia(.45) hue-rotate(165deg) saturate(1.8);
   opacity: .42;
 }
-.atc-track { --tag: #81f4bd; --return: #ffd46c; position: relative; width: 36px; height: 36px; }
+.atc-track { --tag: #81f4bd; --return: #ffd46c; position: relative; top: 4px; left: 4px; width: 36px; height: 36px; }
 .atc-return.is-selected .atc-track { --tag: #66e8ff; --return: #66e8ff; }
 .atc-return .atc-track.atc-alert { --tag: #ff7885; --return: #ff7885; }
 .atc-return .atc-track.atc-caution { --tag: #ffea59; --return: #ffea59; }

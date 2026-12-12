@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import html
 import math
 from pathlib import Path
@@ -30,6 +30,7 @@ TileKey = tuple[int, int, int]
 Coordinates = tuple[float, float]
 MapRow = dict[str, Any]
 TILE_SIZE = 256
+TARGET_HALF_SIZE = 22
 MAX_LATITUDE = 85.05112878
 SCALE_RESERVE = 142
 RADAR_PALETTE = [QColor(8 + shade // 4, 16 + shade // 3, 30 + shade * 2 // 5).rgb()
@@ -39,6 +40,17 @@ SEA_PALETTE = [QColor(3 + shade // 6, 25 + shade * 2 // 5, 28 + shade // 3).rgb(
 AIR_DESCRIPTION = 'Air Traffic Control style: show received tracks on a dark map. For monitoring only, not air traffic control or navigation.'
 SEA_DESCRIPTION = ('North up · approximate nautical-mile rings from map centre. Triangles show heading or course, '
                    'short lines show reported course. AIS only, not radar echoes or navigation guidance.')
+
+
+def _target_distance(position: QPointF, point: QPointF, radius: float = 0) -> float:
+    horizontal = abs(position.x() - point.x())
+    if horizontal > TARGET_HALF_SIZE and horizontal > radius:
+        return math.inf
+    vertical = abs(position.y() - point.y())
+    distance = horizontal * horizontal + vertical * vertical
+    if (horizontal <= TARGET_HALF_SIZE and vertical <= TARGET_HALF_SIZE) or distance <= radius * radius:
+        return distance
+    return math.inf
 
 
 def _number(value: object) -> TypeGuard[float]:
@@ -128,6 +140,7 @@ class _MapCanvas(QWidget):
         self.ships: list[MapRow] = []
         self.selected_ship = ''
         self._ship_markers: list[tuple[str, QPointF]] = []
+        self._ship_cells: dict[tuple[int, int], list[int]] = {}
         self.conflicts: dict[str, dict[str, Any]] = {}
         self._ring_cache_key: tuple[Coordinates, bool] | None = None
         self._ring_cache: tuple[tuple[int, float, tuple[tuple[float, float], ...]], ...] = ()
@@ -617,8 +630,12 @@ class _MapCanvas(QWidget):
             self._refresh_hover()
         self._pump_tiles()
 
+    def clear_ship_markers(self) -> None:
+        self._ship_markers.clear()
+        self._ship_cells.clear()
+
     def _draw_ships(self, painter: QPainter) -> None:
-        self._ship_markers = []
+        self.clear_ship_markers()
         if self.traffic_mode == 'air':
             return
         bounds = self.rect().adjusted(-22, -22, 22, 22)
@@ -1096,7 +1113,7 @@ class _MapCanvas(QWidget):
             self._last_drag = event.position()
             event.accept()
         else:
-            hit = self._hit_aircraft(event.position())
+            hit, ship = self._hit_traffic(event.position())
             waypoint = self._hit_waypoint(event.position())
             previous_guide_hover = self._guide_hover_icao
             if ((self._hover_icao and hit != self._hover_icao) or
@@ -1104,18 +1121,47 @@ class _MapCanvas(QWidget):
                 self._hide_hover(update=False)
             self._hover_point = event.position()
             self._guide_hover_icao = hit
-            self.setCursor(Qt.CursorShape.PointingHandCursor if hit or waypoint else Qt.CursorShape.OpenHandCursor)
+            self.setCursor(Qt.CursorShape.PointingHandCursor if hit or ship or waypoint else Qt.CursorShape.OpenHandCursor)
             if (previous_guide_hover != hit and self.display.get('aviation_waypoints', False)
                     and self.waypoint_catalog is not None):
                 self.update()
             super().mouseMoveEvent(event)
 
-    def _hit_aircraft(self, position: QPointF) -> str:
+    def _nearby_ships(self, position: QPointF) -> Iterable[int]:
+        if len(self._ship_markers) < 64:
+            return reversed(range(len(self._ship_markers)))
+        pitch = 2 * TARGET_HALF_SIZE
+        if not self._ship_cells:
+            for index, (_, point) in enumerate(self._ship_markers):
+                cell = math.floor(point.x() / pitch), math.floor(point.y() / pitch)
+                self._ship_cells.setdefault(cell, []).append(index)
+        west = math.floor((position.x() - TARGET_HALF_SIZE) / pitch)
+        north = math.floor((position.y() - TARGET_HALF_SIZE) / pitch)
+        return sorted((index for column in (west, west + 1) for row in (north, north + 1)
+                       for index in self._ship_cells.get((column, row), ())), reverse=True)
+
+    def _hit_traffic(self, position: QPointF) -> tuple[str, str]:
+        nearest = math.inf
+        aircraft = ship = label = ''
         for icao, point, box in reversed(self._markers):
-            delta = position - point
-            if delta.x() ** 2 + delta.y() ** 2 <= self._marker_radii.get(icao, 20) ** 2 or box.contains(position):
-                return icao
-        return ''
+            distance = _target_distance(position, point, self._marker_radii.get(icao, 20))
+            if distance < nearest:
+                nearest, aircraft = distance, icao
+                if not distance:
+                    return aircraft, ''
+            if not aircraft and not label and box.contains(position):
+                label = icao
+        for index in self._nearby_ships(position):
+            identity, point = self._ship_markers[index]
+            distance = _target_distance(position, point)
+            if distance < nearest:
+                nearest, ship = distance, identity
+                if not distance:
+                    break
+        return ('', ship) if ship else (aircraft or label, '')
+
+    def _hit_aircraft(self, position: QPointF) -> str:
+        return self._hit_traffic(position)[0]
 
     def _hide_tooltip(self) -> None:
         if self._hover_icao or self._hover_waypoint:
@@ -1183,14 +1229,11 @@ class _MapCanvas(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._press is not None:
             if not self._dragged:
-                icao = self._hit_aircraft(event.position())
+                icao, ship = self._hit_traffic(event.position())
                 if icao:
                     self.aircraftSelected.emit(icao)
-                else:
-                    for identity, point in reversed(self._ship_markers):
-                        if (event.position() - point).manhattanLength() <= 18:
-                            self.vesselSelected.emit(identity)
-                            break
+                elif ship:
+                    self.vesselSelected.emit(ship)
             self._press = self._last_drag = None
             self.setCursor(Qt.CursorShape.OpenHandCursor)
             event.accept()
@@ -1372,7 +1415,7 @@ class NativeMap(QWidget):
             self.air_view = self.canvas.view_mode
         self._traffic_summary()
         self.canvas._markers.clear()
-        self.canvas._ship_markers.clear()
+        self.canvas.clear_ship_markers()
         self.canvas._waypoint_markers.clear()
         self.canvas._hide_hover()
         if not self.canvas.radar_view:
@@ -1633,7 +1676,7 @@ class NativeMap(QWidget):
                 self._position_overlays()
         self.canvas.ships = [row for row in tracks if mode != 'air' and row.get('position_current')
                              and _position(row.get('latitude'), row.get('longitude'))]
-        self.canvas._ship_markers.clear()
+        self.canvas.clear_ship_markers()
         if not any(row['mmsi'] == self.canvas.selected_ship for row in self.canvas.ships):
             self.canvas.selected_ship = ''
         if self.canvas.ships and not self._centered:
@@ -1847,11 +1890,16 @@ class _RadarCanvas(QWidget):
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            nearest = math.inf
+            selected = ''
+            position = event.position()
             for icao, point in reversed(self._markers):
-                delta = event.position() - point
-                if delta.x() ** 2 + delta.y() ** 2 <= self._marker_radii.get(icao, 20) ** 2:
-                    self.aircraftSelected.emit(icao)
-                    return
+                distance = _target_distance(position, point, self._marker_radii.get(icao, 20))
+                if distance < nearest:
+                    nearest, selected = distance, icao
+            if selected:
+                self.aircraftSelected.emit(selected)
+                return
         super().mouseReleaseEvent(event)
 
 

@@ -111,36 +111,41 @@ class DesktopIntegrationTests(unittest.TestCase):
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='frw-desktop-test-')
+        self.addCleanup(self.directory.cleanup)
         self.receiver = FakeReceiver(self.directory.name)
         self.map_network = patch.object(_MapCanvas, '_pump_tiles')
         self.map_network.start()
+        self.addCleanup(self.map_network.stop)
         self.no_http = patch.object(socket.socket, 'bind', side_effect=AssertionError('Desktop opened a listening socket'))
         self.no_http.start()
+        self.addCleanup(self.no_http.stop)
         self.ui_settings = QSettings(str(Path(self.directory.name) / 'ui.ini'), QSettings.Format.IniFormat)
         self.settings_patch = patch('frw.desktop.QSettings', return_value=self.ui_settings)
         self.settings_patch.start()
+        self.addCleanup(self.settings_patch.stop)
         self.window = FlightRadarWindow(self.receiver)
+        self.addCleanup(self.close_window)
         self.window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
         self.window.show()
         self.window.timer.stop()
         self.window.activation_timer.stop()
-        self.wait_for(lambda: bool(self.window.last_status) and not self.window._poll_pending)
+        self.wait_for(lambda: bool(self.window.last_status) and not self.window._poll_pending, timeout=10)
 
-    def tearDown(self):
+    def close_window(self):
         self.receiver.shutdown_failures = 0
         self.receiver.start_release.set()
         self.receiver.stop_release.set()
         for entered, release in self.receiver.detail_gates.values():
             release.set()
-        self.window.close()
-        self.wait_for(lambda: self.window._can_close, timeout=5)
-        self.window.deleteLater()
-        self.app.processEvents()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        self.map_network.stop()
-        self.no_http.stop()
-        self.settings_patch.stop()
-        self.directory.cleanup()
+        try:
+            self.window.close()
+            self.wait_for(lambda: self.window._can_close, timeout=5)
+        finally:
+            self.window.dispatcher.pool.shutdown(wait=True)
+            self.window.dispatcher.mutations.shutdown(wait=True)
+            self.window.deleteLater()
+            self.app.processEvents()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def refresh(self):
         self.wait_for(lambda: not self.window._poll_pending)

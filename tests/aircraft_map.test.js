@@ -35,6 +35,14 @@ const document = {
 };
 
 const markers = [];
+function checkTarget(marker, mode, rise = 0) {
+  const {iconSize, iconAnchor} = (marker.icon || marker.options.icon).options;
+  const scale = mode === 'map3d' ? 0.8 : 1;
+  assert.equal(iconSize[0], 44);
+  assert.equal(iconSize[1] * scale, 44, 'the visible hit area survives the map tilt');
+  assert.equal(iconAnchor[0], 22);
+  assert.equal(iconAnchor[1] * scale, 22 + rise, 'focus follows the symbol, not its ground point');
+}
 const trails = [];
 const rings = new Set();
 const storage = new Map();
@@ -225,6 +233,7 @@ assert.match(ids.get('map-summary').textContent, /1 awaiting coordinates/);
 assert.equal(rings.size, 6);
 assert.equal([...rings][0].options.radius, 50 * 1852);
 assert.match(markers[0].icon.options.className, /atc-return is-selected/);
+checkTarget(markers[0], 'atc');
 assert.equal(markers[0].icon.options.html.children[0].children[0].getAttribute('transform'), 'rotate(0)');
 assert.equal(markers[0].icon.options.html.children[1].children[0].textContent, '0 ft  0 kt');
 frwMap.update([{...target, altitude:15300, groundspeed:222}], station, target.icao);
@@ -265,8 +274,12 @@ assert.doesNotMatch(markers[0].icon.options.className, /atc-return/);
 assert.equal(trails[0].style.dashArray, null);
 assert.equal(views, initialViews, 'switching modes leaves the viewport alone');
 frwMap.update([{...target,altitude:16000}],station,target.icao);
+checkTarget(markers[0], 'map3d', 40);
 assert.equal(markers[0].icon.options.html.children.at(-1).style.height,'40px');
-frwMap.update([{...target,altitude:16000,on_ground:true}],station,target.icao);
+const glider = {...target, id:'glider', altitude:48000, expires_at:Date.now()/1000 + 600};
+frwMap.update([{...target,altitude:16000,on_ground:true}],station,target.icao,[glider]);
+checkTarget(markers[0], 'map3d');
+checkTarget(markers.at(-1), 'map3d', 108);
 assert.notEqual(markers[0].icon.options.html.children.at(-1).className,'altitude-stem');
 for (const key of ['Enter',' ','ArrowLeft']) {
   let handled = false;
@@ -279,6 +292,7 @@ frwMap.setViewMode('map3d');
 const vessel = {mmsi:'123456789',latitude:1,longitude:2,position_current:true,data_source:'AIS'};
 frwMap.setShipping('both',[vessel],identity=>selections.push(identity));
 const vesselMarker=markers.find(marker=>marker.options.title.includes(vessel.mmsi));
+checkTarget(vesselMarker, 'map3d');
 vesselMarker.handlers.keydown({originalEvent:{key:'Enter',repeat:true}});
 assert.equal(selections.length,2);
 vesselMarker.handlers.keydown({originalEvent:{key:'Enter',preventDefault(){},stopPropagation(){}}});
@@ -286,6 +300,7 @@ assert.equal(selections.at(-1),vessel.mmsi);
 
 const selectSea = () => frwMap.setShipping('sea', [{...vessel, heading_deg:null, course_over_ground_deg:0, speed_over_ground_knots:0}]);
 selectSea();
+checkTarget(vesselMarker, 'marine');
 assert.equal(ids.get('airspace-map').getAttribute('data-view'), 'marine');
 assert.equal(ids.get('view-marine').getAttribute('aria-pressed'), 'true');
 assert.equal(ids.get('view-atc').getAttribute('aria-pressed'), 'false');
@@ -310,9 +325,11 @@ ids.get('view-atc').onclick();
 assert.ok(scope.removed);
 selectSea();
 assert.equal(ids.get('airspace-map').getAttribute('data-view'), 'atc', 'polling should not switch views');
+checkTarget(vesselMarker, 'atc');
 assert.equal(rings.size, 6);
 frwMap.setShipping('both',[vessel]);
 assert.equal(ids.get('airspace-map').getAttribute('data-view'), 'map3d');
+checkTarget(vesselMarker, 'map3d');
 ids.get('view-marine').onclick();
 assert.equal(storage.get('frw-airspace-view'), 'marine');
 assert.equal(rings.size, 0);

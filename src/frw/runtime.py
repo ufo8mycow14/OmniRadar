@@ -6,7 +6,7 @@ import signal
 import sqlite3
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Protocol, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Protocol, TypeAlias, TypedDict
 from .aircraft import Aircraft
 from .capture import MessageCapture
 from .activity import ActivityService, quiet_now
@@ -27,6 +27,12 @@ if TYPE_CHECKING:
     from .api_data import ApiDataService
 
 Record = dict[str, Any]
+
+
+class _RadarcapeFrame(NamedTuple):
+    aircraft: tuple[Record, ...] = ()
+    updated_at: float | None = None
+    error: str = ''
 
 
 class _Connection(Protocol):
@@ -390,9 +396,7 @@ class Receiver:
         self.aircraft = Aircraft(settings.value)
         self.outputs: dict[str, Broadcast] = {}
         self.feed_stream: Broadcast | None = None
-        self.radarcape_aircraft: list[Record] = []
-        self.radarcape_updated_at: float | None = None
-        self.radarcape_error = ''
+        self._radarcape_frame = _RadarcapeFrame()
         self.radarcape_report_first_seen: dict[str, Record] = {}
         self.contributor_stream: Broadcast | None = None
         self.contributor_error = ''
@@ -602,9 +606,7 @@ class Receiver:
             if c['feed_enabled'] and not self.settings.key() and not display_only:
                 raise ConfigError('Enter your Flightradar24 sharing key, or turn off uploading for local reception.')
             self.stop_event.clear(); self.error = ''; self.frames = 0; self.last_frame = time.time()
-            self.radarcape_aircraft = []
-            self.radarcape_updated_at = None
-            self.radarcape_error = ''
+            self._radarcape_frame = _RadarcapeFrame()
             self.radarcape_report_first_seen = {}
             source = c['receiver']
             def observed(row: Record, timestamp: float) -> None:
@@ -1023,16 +1025,14 @@ class Receiver:
             try:
                 aircraft = fetch_aircraft(config['host'], config['input_port'])
             except Exception as error:
-                self.radarcape_aircraft = []
-                self.radarcape_updated_at = None
-                self.radarcape_error = str(error)[:240]
-                self.error = self.radarcape_error
+                self.error = str(error)[:240]
+                self._radarcape_frame = _RadarcapeFrame(error=self.error)
                 self.state = 'reconnecting'
                 self.stop_event.wait(2)
                 continue
-            self.radarcape_aircraft = self._age_radarcape_reports(aircraft, time.time())
-            self.radarcape_updated_at = time.time()
-            self.radarcape_error = ''
+            observed = time.time()
+            reports = self._age_radarcape_reports(aircraft, observed)
+            self._radarcape_frame = _RadarcapeFrame(tuple(reports), observed)
             self.error = ''
             self.state = 'receiving'
             self.stop_event.wait(1)
@@ -1315,12 +1315,13 @@ class Receiver:
         config = self.settings.value
         if config['receiver'] != 'radarcape-http':
             return {'state': 'off', 'aircraft': [], 'display_aircraft': []}
+        frame = self._radarcape_frame
         now = time.time()
-        updated_at = self.radarcape_updated_at
+        updated_at = frame.updated_at
         rows = []
         if updated_at is not None:
             elapsed = max(0.0, now - updated_at)
-            for report in self.radarcape_aircraft:
+            for report in frame.aircraft:
                 report_age = report.get('age_seconds')
                 identity_age = report_age + elapsed if isinstance(report_age, (int, float)) else None
                 if identity_age is None or identity_age <= 120:
@@ -1338,8 +1339,8 @@ class Receiver:
             [], {'aircraft': rows, 'updated_at': updated_at},
             now=now, ttl=120,
         )
-        return {'state': 'error' if self.radarcape_error else self.state,
-                'error': self.radarcape_error, 'host': config['host'],
+        return {'state': 'error' if frame.error else self.state,
+                'error': frame.error, 'host': config['host'],
                 'port': config['input_port'], 'updated_at': updated_at,
                 'aircraft': rows, 'display_aircraft': display_aircraft}
 

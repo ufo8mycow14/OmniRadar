@@ -111,6 +111,72 @@ class NativeMapTests(unittest.TestCase):
         self.assertEqual(canvas.display['map_style'], 'road')
         self.assertEqual(canvas.selected, 'ABC001')
 
+    def test_mixed_map_selects_nearest_visible_symbol_even_over_aircraft(self):
+        canvas = self.map.canvas
+        self.map.update_aircraft([dict(icao='ABC001', latitude=0, longitude=0)],
+                                 {'latitude': 0, 'longitude': 0})
+        offset = 360 / canvas.world_size
+        self.map.set_shipping('both', [dict(mmsi=identity, latitude=0, longitude=distance * offset,
+                                            position_current=True)
+                                       for identity, distance in [('123456789', 10), ('234567890', 18)]])
+        clicks = []
+        canvas.aircraftSelected.connect(clicks.append)
+        canvas.vesselSelected.connect(clicks.append)
+        for mode in ('atc', 'marine', 'map3d'):
+            with self.subTest(mode=mode):
+                self.map.set_view(mode)
+                canvas.grab()
+                centre = canvas._screen(0, 0)
+                clicks.clear()
+                for distance in (0, 10, 18):
+                    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=(centre + QPointF(distance, 0)).toPoint())
+                self.assertEqual(clicks, ['ABC001', '123456789', '234567890'])
+
+    def test_dense_ship_selection_matches_full_scan_and_resets_between_frames(self):
+        canvas = self.map.canvas
+        randomiser = random.Random(570)
+        for count in (63, 64, 1200):
+            canvas.clear_ship_markers()
+            for index in range(count):
+                point = QPointF(randomiser.uniform(-22, 920), randomiser.uniform(-22, 620))
+                canvas._ship_markers.append((str(index), point))
+            for sample in range(60):
+                position = QPointF(randomiser.uniform(0, 900), randomiser.uniform(0, 600))
+                distances = []
+                for identity, point in reversed(canvas._ship_markers):
+                    delta = position - point
+                    if abs(delta.x()) <= 22 and abs(delta.y()) <= 22:
+                        distances.append((delta.x() ** 2 + delta.y() ** 2, identity))
+                expected = min(distances, key=lambda pair: pair[0])[1] if distances else ''
+                self.assertEqual(canvas._hit_traffic(position), ('', expected))
+        canvas.clear_ship_markers()
+        canvas._ship_markers.extend([('first', QPointF(0, 0)), ('second', QPointF(44, 44))] * 32)
+        self.assertEqual(canvas._hit_traffic(QPointF(22, 22)), ('', 'second'))
+        self.assertEqual(canvas._hit_traffic(QPointF(-22, -22)), ('', 'first'))
+        self.map.set_shipping('air', [])
+        self.assertEqual(canvas._hit_traffic(QPointF(22, 22)), ('', ''))
+
+    def test_pointer_target_corners_and_empty_space_in_each_traffic_filter(self):
+        canvas = self.map.canvas
+        self.map.update_aircraft([dict(icao='ABC001', latitude=0, longitude=0)],
+                                 {'latitude': 0, 'longitude': 0})
+        clicks = []
+        canvas.aircraftSelected.connect(clicks.append)
+        canvas.vesselSelected.connect(clicks.append)
+        for mode, identity in [('air', 'ABC001'), ('sea', '123456789')]:
+            with self.subTest(mode=mode):
+                self.map.set_shipping(mode, [dict(mmsi='123456789', latitude=0, longitude=0, position_current=True)])
+                self.map.set_display({'map_labels': 'none'})
+                canvas.grab()
+                centre = canvas._screen(0, 0)
+                clicks.clear()
+                for horizontal in (-21, 21):
+                    for vertical in (-21, 21):
+                        point = centre + QPointF(horizontal, vertical)
+                        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=point.toPoint())
+                QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=(centre - QPointF(26, 0)).toPoint())
+                self.assertEqual(clicks, [identity] * 4)
+
     def test_marine_scope_follows_sea_without_resetting_manual_choices(self):
         canvas = self.map.canvas
         self.map.update_aircraft([dict(icao='ABC001', latitude=0, longitude=179.99)],
@@ -371,8 +437,8 @@ class NativeMapTests(unittest.TestCase):
         canvas.display['aviation_waypoints']=True
         canvas.waypoint_catalog=WaypointCatalog({'points':[['FIX',0,.1]]})
         positions=[QPointF(100,100),QPointF(110,110),QPointF(120,120),QPointF(121,120)]
-        hits=['','','A00001','A00001']
-        with patch.object(canvas,'_hit_aircraft',side_effect=hits), patch.object(canvas,'_hit_waypoint',return_value=None), \
+        hits=[('', ''), ('', ''), ('A00001', ''), ('A00001', '')]
+        with patch.object(canvas,'_hit_traffic',side_effect=hits), patch.object(canvas,'_hit_waypoint',return_value=None), \
              patch.object(canvas,'update') as repaint:
             for point in positions:
                 global_point=QPointF(canvas.mapToGlobal(point.toPoint()))
@@ -716,6 +782,11 @@ class NativeMapTests(unittest.TestCase):
                               dict(latitude=0, longitude=0))
         self.app.processEvents()
         self.assertEqual(radar.canvas._marker_radii['HTK01'], symbol_radius('helicopter'))
+        clicks = []
+        radar.aircraftSelected.connect(clicks.append)
+        point = radar.canvas._markers[0][1] - QPointF(21, 21)
+        QTest.mouseClick(radar.canvas, Qt.MouseButton.LeftButton, pos=point.toPoint())
+        self.assertEqual(clicks, ['HTK01'])
         radar.close()
         radar.deleteLater()
         self.app.processEvents()

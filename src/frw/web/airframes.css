@@ -6,7 +6,6 @@
 .airframes-key-form { margin-top: .8rem; }
 .airframes-key-row { display: flex; align-items: stretch; flex-wrap: wrap; gap: .5rem; margin-top: .35rem; }
 .airframes-key-row input { flex: 1 1 19rem; min-width: 0; }
-.airframes-links { display: flex; gap: .65rem; flex-wrap: wrap; margin-bottom: 0; }
 .airframes-section-heading { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
 .airframes-section-heading h3 { margin: 0; }
 .airframes-source-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }

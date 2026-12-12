@@ -114,7 +114,7 @@ class RadioProfileDialog(QDialog):
         gain_layout.setContentsMargins(0, 0, 0, 0)
         self.use_gain = QCheckBox("Set tuner gain")
         self.gain = QDoubleSpinBox()
-        self.gain.setRange(-10, 60)
+        self.gain.setRange(-10, 100)
         self.gain.setDecimals(1)
         self.gain.setSuffix(" dB")
         gain = original.get("gain")
@@ -225,31 +225,31 @@ class RadioProfileDialog(QDialog):
         self._preferred_template_id = None
         self._fill_decoders()
         self._apply_selected_template()
-        if not self._custom_tuning:
-            self._apply_mode_preset()
+        self._apply_mode_preset()
 
     def _apply_mode_preset(self) -> None:
         protocol = self.protocol.currentData()
         item = next((row for row in self._catalog if isinstance(row, dict)
                      and row.get("protocol") == protocol), {})
         preset = item.get("preset") if isinstance(item, dict) else None
-        self._applying_preset = True
-        try:
-            self.frequency.setValue(int(preset.get("frequency_hz") or 0) if isinstance(preset, dict) else 0)
-            self.sample_rate.setValue(int(preset.get("sample_rate") or 2_400_000)
-                                      if isinstance(preset, dict) else 2_400_000)
-            channels = preset.get("channels_hz") if isinstance(preset, dict) else []
-            self.channels.setText(", ".join(str(int(value)) for value in channels or []
-                                             if isinstance(value, (int, float)) and value > 0))
-        finally:
-            self._applying_preset = False
         if not isinstance(preset, dict):
             self.preset_note.setText("No preset is available for this mode. Choose a centre frequency and local channel plan.")
+            preset = {}
         else:
             label = str(preset.get("label") or "Mode preset")
             region = str(preset.get("region") or "").strip()
             guidance = str(preset.get("guidance") or "").strip()
             self.preset_note.setText(" · ".join(value for value in (label, region, guidance) if value))
+        if self._custom_tuning:
+            return
+        self._applying_preset = True
+        try:
+            self.frequency.setValue(int(preset.get("frequency_hz") or 0))
+            self.sample_rate.setValue(int(preset.get("sample_rate") or 2_400_000))
+            self.channels.setText(", ".join(str(int(value)) for value in preset.get("channels_hz") or []
+                                             if isinstance(value, (int, float)) and value > 0))
+        finally:
+            self._applying_preset = False
 
     def set_catalog(self, catalog: Sequence[dict[str, Any]]) -> None:
         selected = self.decoder.currentData()
@@ -343,6 +343,7 @@ class RadioProfileDialog(QDialog):
             if current >= 0:
                 self.device.setCurrentIndex(current)
             else:
+                self.device.setCurrentIndex(-1)
                 self.device.setEditText(str(selected))
 
     def set_editor_data(self, catalog: Sequence[dict[str, Any]]) -> None:
@@ -362,7 +363,7 @@ class RadioProfileDialog(QDialog):
                 index = self.decoder.currentIndex()
                 selected_row = self._decoder_rows[index] if 0 <= index < len(self._decoder_rows) else {}
         self.decoder.setEnabled(managed and self.decoder.count() > 0)
-        self.device.setEnabled(managed and self.device.count() > 0)
+        self.device.setEnabled(managed)
         for control in (self.frequency, self.sample_rate, self.use_gain, self.gain, self.channels):
             control.setEnabled(managed)
         source = self.source.currentData()
@@ -404,11 +405,11 @@ class RadioProfileDialog(QDialog):
             QMessageBox.warning(self, "Port required", "Enter the local TCP or UDP port used by the external decoder.")
             self.port.setFocus()
             return
-        if self.source.currentData() == "decoder" and self.device.count() == 0:
-            if not self.device.currentText().strip():
-                QMessageBox.warning(self, "USB device unavailable",
-                                    "Scan USB devices or enter a stable device key for this managed decoder.")
-                return
+        if self.source.currentData() == "decoder" and not self.device.currentText().strip():
+            QMessageBox.warning(self, "USB device unavailable",
+                                "Scan USB devices or enter a stable device key for this managed decoder.")
+            self.device.setFocus()
+            return
         if self.source.currentData() == "serial" and not self._serial_port_path():
             QMessageBox.warning(self, "Serial device required", "Enter the USB serial port exposed by the receiver, such as COM3 or /dev/ttyUSB0.")
             self.serial_port.setFocus()
@@ -470,6 +471,8 @@ class RadioProfileDialog(QDialog):
                                     if 0 <= self.decoder.currentIndex() < len(self._decoder_rows)
                                     else self.decoder.currentData())
             selected_index = self.device.currentIndex()
+            if self.device.currentText() != self.device.itemText(selected_index):
+                selected_index = -1
             device = (self._device_rows[selected_index]
                       if 0 <= selected_index < len(self._device_rows) else {})
             stable_key = str(device.get("device_key") or "")
@@ -482,11 +485,11 @@ class RadioProfileDialog(QDialog):
                     index = device.get("index")
                     result["device_index"] = int(str(index)) if str(index).isdecimal() else None
             else:
-                value = self.device.currentData()
-                if value is None:
-                    value = self.device.currentText().strip()
-                value = str(value).strip() if value is not None else ""
-                if self._stable_key_supported and re.fullmatch(r"rtl:[0-9a-f]{64}", value):
+                value = str(self.device.itemData(selected_index)) if device else self.device.currentText().strip()
+                if value and value == self._original.get("device_key"):
+                    result["device_key"] = value
+                    result["device_index"] = self._original.get("device_index")
+                elif self._stable_key_supported and re.fullmatch(r"rtl:[0-9a-f]{64}", value):
                     result["device_key"] = value
                     result["device_index"] = None
                 else:

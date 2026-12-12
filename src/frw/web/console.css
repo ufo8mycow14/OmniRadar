@@ -38,6 +38,13 @@ html:has(#station-settings[open]) { overflow: hidden; }
 #settings-content { overflow: auto; padding: clamp(12px, 2vw, 24px); scroll-padding: 12px; overscroll-behavior: contain; }
 #settings-content .intro { border-left: 4px solid #00736a; padding-left: 1rem; }
 #settings-content .savebar { position: static; }
+#settings-content .account-links { display: flex; gap: .75rem; flex-wrap: wrap; margin-bottom: 0; }
+#settings-content .account-links a {
+  display: flex; align-items: center; min-height: 44px; min-width: 44px; max-width: 100%;
+  padding: 4px 10px; border: 1px solid #667b90; border-radius: 6px; color: #004742;
+}
+#settings-content .account-links a:hover { background: #e5f5f2; }
+#ini-text { min-height: 44px; max-height: max(44px, 76dvh - 144px); }
 #page-api-data .table-scroll:has(tbody:empty) { display: none; }
 #settings-content .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
 @media (max-width: 940px), (max-height: 560px) {
