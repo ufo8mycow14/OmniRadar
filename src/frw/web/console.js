@@ -17,7 +17,7 @@ const OmniConsole = (() => {
       case 'No current fix': return !row.position_current;
       case 'Beacons': return Boolean(row.emergency);
       case 'Local AIS': return row.data_source === 'AIS';
-      case 'AISHub': return row.data_source === 'AISHub';
+      case 'AISHub': case 'AIS-catcher': return row.data_source === filter;
       default: return row.category === filter;
     }
   }
@@ -118,7 +118,10 @@ const OmniConsole = (() => {
       }
       if (!pause.checked) {
         records = (messages ? feed.messages : feed.tracks) || [];
-        if (!messages) byId('marine-credit').hidden = !feed.remote;
+        if (!messages) {
+          byId('marine-credit').hidden = !records.some(row => row.data_source === 'AISHub');
+          byId('community-credit').hidden = !records.some(row => row.data_source === 'AIS-catcher');
+        }
       }
       render();
     }
@@ -178,8 +181,10 @@ const OmniConsole = (() => {
     function showPartner(name) {
       const target = drafts.get(name) || saved.destinations[name];
       field('save').textContent = `Save ${name}`;
-      byId('aishub-fields').hidden = field('request').hidden = name !== 'AISHub';
-      byId('aishub-fields').disabled = name !== 'AISHub' || Boolean(saved.blocked);
+      byId('aishub-fields').hidden = name !== 'AISHub';
+      byId('catcher-fields').hidden = name !== 'AIS-catcher';
+      field('request').hidden = !['AISHub','AIS-catcher'].includes(name);
+      enable(!busy && !saved.blocked);
       const counts = saved.counts[name] || {};
       field('partner-note').textContent = `${saved.partners[name]} Sent ${counts.sent || 0} · failed ${counts.failed || 0} · dropped ${counts.dropped || 0}. UDP delivery is not confirmed.`;
       field('host').value = target?.host || '';
@@ -191,10 +196,12 @@ const OmniConsole = (() => {
     function enable(enabled) {
       field('save').disabled = byId('partner-fields').disabled = !enabled;
       byId('aishub-fields').disabled = !enabled || current !== 'AISHub';
+      byId('catcher-fields').disabled = !enabled || current !== 'AIS-catcher';
       byId('partner-tabs').inert = !enabled;
       field('reload').disabled = busy;
       field('check-station').disabled = !enabled || !saved?.has_key;
-      field('request').disabled = !enabled || !saved?.has_key || !(saved.bounds || saved.mmsi || saved.imo);
+      const config = current === 'AIS-catcher' ? saved?.catcher : saved;
+      field('request').disabled = !enabled || !config?.has_key || !(config.bounds || config.mmsi || config.imo);
     }
     async function load(operation, mode) {
       if (busy) return;
@@ -202,7 +209,7 @@ const OmniConsole = (() => {
       enable(false); field('feedback').textContent = 'Working…';
       try {
         let result = await operation();
-        field('feedback').textContent = result.message;
+        field('feedback').textContent = result.message + (result.balanced ? ' · Automatic balancing on' : '');
         if (mode === 'request') {
           for (let poll = 0; result.request_pending && poll < 30; poll++) {
             await new Promise(resolve => setTimeout(resolve, 500));
@@ -210,7 +217,7 @@ const OmniConsole = (() => {
             field('feedback').textContent = result.message;
           }
           if (result.blocked) saved.blocked = true;
-          if (result.request_pending) field('feedback').textContent = 'AISHub is still working. Check the Ships panel for the result.';
+          if (result.request_pending) field('feedback').textContent = 'The provider is still working. Check the Ships panel for the result.';
           return;
         }
         saved = result;
@@ -220,8 +227,21 @@ const OmniConsole = (() => {
           tabs(byId('partner-tabs'), Object.keys(saved.partners).map(name => [name, 'marine-options']), partner);
         } else {
           drafts.delete(current); showPartner(current);
-          if (current !== 'AISHub') return;
         }
+        if (mode === 'load' || current === 'AIS-catcher') {
+          const config = saved.catcher || {};
+          field('catcher-key').value = '';
+          field('catcher-key').placeholder = config.has_key ? 'Saved · leave blank to keep' : 'No key saved';
+          field('catcher-clear').checked = false;
+          field('catcher-approved').checked = Boolean(config.approved);
+          field('catcher-bounds').value = config.bounds || '';
+          field('catcher-mmsi').value = config.mmsi || '';
+          field('catcher-max-age').value = config.max_age_minutes ?? 10;
+          field('catcher-interval').value = config.interval_seconds ?? 300;
+          field('catcher-voyage').checked = config.voyage ?? true;
+          field('catcher-auto').checked = Boolean(config.automatic);
+        }
+        if (mode !== 'load' && current !== 'AISHub') return;
         field('key').value = '';
         field('key').placeholder = saved.has_key ? 'Saved · leave blank to keep' : 'No key saved';
         field('clear').checked = false;
@@ -236,7 +256,8 @@ const OmniConsole = (() => {
       }
     }
     field('area').onclick = () => { field('bounds').value = map.bounds(); };
-    field('request').onclick = () => load(() => api('marine/refresh', {}), 'request');
+    field('catcher-area').onclick = () => { field('catcher-bounds').value = map.bounds(); };
+    field('request').onclick = () => load(() => api('marine/refresh', current === 'AIS-catcher' ? {provider:current} : {}), 'request');
     field('check-station').onclick = () => {
       const station = field('station-id').value.trim();
       if (!station) {
@@ -258,6 +279,13 @@ const OmniConsole = (() => {
           imo:field('imo').value.trim(), max_age_minutes:Number(field('max-age').value),
           interval_seconds:Number(field('interval').value), automatic:field('auto').checked, voyage:field('voyage').checked});
         if (field('clear').checked || field('key').value) patch.api_key = field('clear').checked ? '' : field('key').value;
+      } else if (current === 'AIS-catcher') {
+        const remove = field('catcher-clear').checked;
+        patch.catcher = {bounds:field('catcher-bounds').value.trim(), mmsi:field('catcher-mmsi').value.trim(),
+          approved:!remove && field('catcher-approved').checked, max_age_minutes:Number(field('catcher-max-age').value),
+          interval_seconds:Number(field('catcher-interval').value), automatic:!remove && field('catcher-auto').checked,
+          voyage:field('catcher-voyage').checked};
+        if (remove || field('catcher-key').value) patch.catcher.api_key = remove ? '' : field('catcher-key').value;
       }
       load(() => api('marine/settings', patch));
     };
@@ -378,7 +406,7 @@ const OmniConsole = (() => {
       ['Station journal','history changes health',openJournal],
       ['Shipping','vessels boats mmsi ais sea',() => show('ships')],
       ['Shipping messages and weather','ais safety notices',() => show('marine-messages')],
-      ['Shipping connections','api aishub udp partner',() => byId('ship-connect').click()],
+      ['Shipping connections','api aishub ais-catcher community udp partner',() => byId('ship-connect').click()],
       ...['Flightradar24','Plane Finder','FlightAware','OpenSky Network','Airframes'].map((name,index) => [name + ' sharing','provider settings', () => sharing(index)]),
       ['Aircraft messages','acars',() => show('acars')],
       ['Customise layout','panels detach reorder',() => byId('workspace-customise').click()],

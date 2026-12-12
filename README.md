@@ -2,13 +2,15 @@
 
 **Combining Land Air & Sea**
 
+**Marine contributor data:** Open **Settings → Data sharing → Marine** to configure AISHub and AIS-catcher separately. Automatic requests alternate when both are eligible. Local reception takes priority. Neither sign-up nor a public station listing guarantees API access. [Eligibility, limits and setup](docs/PROVIDERS.md#automatic-marine-requests)
+
 [User guide](docs/USER-GUIDE.md) · [Connect a receiver or provider](docs/PROVIDERS.md) · [Local API](docs/API.md) · [Architecture](docs/ARCHITECTURE.md) · [Build and test](BUILDING.md)
 
 OmniRadar is an independent open-source desktop application by **Kieran O'Rourke**. Watch aircraft and vessels on one map. Connect a compatible ADS-B / Mode S source or a serial AIS receiver, inspect reports, create aircraft and ship alerts and explore local reception statistics.
 
 The application uses **native Qt Widgets**. It opens in its own program window, with no Chrome, WebView or browser engine. Windows x64 is the tested release target. The [Linux x86-64 source build](BUILDING.md#linux-x86-64-build-path) is experimental; macOS is a future option.
 
-**2.3.7 source · ATC Radar | Marine Radar | Map 3D.** ATC Radar is the default. Select **Sea** to open Marine Radar automatically. Its north-up dial shows approximate nautical-mile rings around the map centre and current AIS positions, not radar echoes. Choose **Air + sea** and **Marine Radar** to keep aircraft visible too. Map 3D raises aircraft by reported altitude above a tilted ground plane. All three buttons preserve centre, zoom and selection without changing reception or sharing. [Keyboard controls and map guide](docs/USER-GUIDE.md#map). For monitoring only, not navigation or traffic control.
+**2.4.0 source · ATC Radar | Marine Radar | Map 3D.** ATC Radar is the default. Select **Sea** to open Marine Radar automatically. Its north-up dial shows approximate nautical-mile rings around the map centre and current AIS positions, not radar echoes. Choose **Air + sea** and **Marine Radar** to keep aircraft visible too. Map 3D raises aircraft by reported altitude above a tilted ground plane. All three buttons preserve centre, zoom and selection without changing reception or sharing. [Keyboard controls and map guide](docs/USER-GUIDE.md#map). For monitoring only, not navigation or traffic control.
 
 **Station pulse.** Press `Ctrl+Shift+H` in the desktop app or look above the browser map to check when reports last arrived. The five-second bars show the past minute. **Quiet input** means no accepted report for 30 seconds, not necessarily a fault. **Copy summary** omits aircraft IDs, station details, message content and credentials. [Status API and architecture](docs/STATION-PULSE.md)
 

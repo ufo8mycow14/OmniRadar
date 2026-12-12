@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLay
                                QMenu, QPlainTextEdit, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
 
 from .ship_panel import COLUMNS, detail_text, vessel_name
+from .native_sea_radar import marine_credits
 
 
 class ShippingTable(QAbstractTableModel):
@@ -74,7 +75,8 @@ class MarinePanel(QWidget):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.credit = QLabel('<a style="color:#9fd1ff" href="https://www.aishub.net/">Data: AISHub contributors</a>')
+        self.credit = QLabel()
+        self.credit.setWordWrap(True)
         self.credit.setOpenExternalLinks(True)
         self.credit.hide()
         layout.addWidget(self.credit)
@@ -95,7 +97,7 @@ class MarinePanel(QWidget):
         self.category = QComboBox()
         self.category.setAccessibleName('Shipping message type' if messages else 'Vessel filter')
         self.category.addItems(['All messages', 'Safety', 'Weather', 'Notices', 'Binary', 'Network', 'Positions', 'Identity']
-                               if messages else ['All targets', 'With position', 'No current fix', 'Local AIS', 'AISHub', 'Beacons'])
+                               if messages else ['All targets', 'With position', 'No current fix', 'Local AIS', 'AISHub', 'AIS-catcher', 'Beacons'])
         self.category.setCurrentText(str(settings.value(group + '/filter', '')))
         controls.addWidget(self.category, 1)
         self.pause = QCheckBox('Pause list')
@@ -180,7 +182,9 @@ class MarinePanel(QWidget):
             self.show_on_map.setEnabled(False)
             return
         self._records = feed.get('messages' if self.model.messages else 'tracks', [])
-        self.credit.setVisible(not self.model.messages and bool(feed.get('remote')))
+        credits = marine_credits(self._records) if not self.model.messages and feed.get('remote') else ''
+        self.credit.setText(credits)
+        self.credit.setVisible(bool(credits))
         state = f"{feed.get('active', 0)} AIS inputs · {len(self._records)} entries"
         if feed.get('fixes'):
             state += ' · GPS fix'
@@ -208,7 +212,8 @@ class MarinePanel(QWidget):
         return {'All targets': True, 'With position': bool(row.get('position_current')),
                 'No current fix': not row.get('position_current'),
                 'Beacons': bool(row.get('emergency')), 'Local AIS': row.get('data_source') == 'AIS',
-                'AISHub': row.get('data_source') == 'AISHub'}.get(category, False)
+                'AISHub': row.get('data_source') == 'AISHub',
+                'AIS-catcher': row.get('data_source') == 'AIS-catcher'}.get(category, False)
 
     def _current(self) -> dict[str, Any]:
         index = self.table.currentIndex().row()

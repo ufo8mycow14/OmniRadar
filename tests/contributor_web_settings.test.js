@@ -190,20 +190,23 @@ async function checkMarineDrafts() {
   const end = workspace.indexOf('let loadAlerts', start);
   assert.ok(start >= 0 && end > start);
   vm.runInNewContext(workspace.slice(start, end), controls);
-  const stored = {partners: {AISHub: 'First', VesselFinder: 'Second'}, destinations: {}, counts: {}, revision: 0};
+  const stored = {partners: {AISHub: 'First', 'AIS-catcher':'Community', VesselFinder: 'Second'}, destinations: {}, counts: {}, revision: 0};
+  const refreshes = [];
   const writes = [];
   const choose = controls.connections(async (route, changes) => {
     if (route === 'marine') return {profiles: []};
+    if (route === 'marine/refresh') { refreshes.push(changes.provider); return stored; }
     assert.equal(route, 'marine/settings');
     if (changes) {
       writes.push(changes);
       stored.destinations = changes.destinations;
+      if (changes.catcher) stored.catcher = {...changes.catcher, has_key:true, api_key:undefined};
     }
     return stored;
   }, {}, () => {});
   choose(5);
   await new Promise(resolve => setImmediate(resolve));
-  const [hub, other] = byId('partner-tabs').children;
+  const [hub, community, other] = byId('partner-tabs').children;
   const host = byId('marine-host'), enabled = byId('marine-enabled');
   host.value = 'first.example.test';
   enabled.checked = true;
@@ -230,6 +233,29 @@ async function checkMarineDrafts() {
   assert.equal(writes.length, 1);
   assert.deepEqual(Object.keys(writes[0].destinations), ['VesselFinder']);
   assert.equal(host.value, 'second.example.test');
+  hub.click();
+  byId('marine-key').value='hub-draft';
+  community.click();
+  assert.equal(byId('aishub-fields').disabled,true);
+  assert.equal(byId('catcher-fields').disabled,false);
+  assert.equal(byId('marine-request').disabled,true);
+  byId('marine-catcher-approved').checked=true;
+  byId('marine-catcher-key').value='community-fixture';
+  byId('marine-catcher-mmsi').value='123456789';
+  byId('marine-form').onsubmit({preventDefault() {}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(writes[1].catcher.api_key,'community-fixture');
+  assert.equal(writes[1].catcher.approved,true);
+  assert.equal(writes[1].api_key,undefined);
+  assert.equal(byId('marine-catcher-key').value,'');
+  assert.equal(byId('marine-request').disabled,false);
+  byId('marine-request').click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(refreshes,['AIS-catcher']);
+  hub.click();
+  assert.equal(byId('marine-key').value,'hub-draft');
+  assert.equal(byId('marine-request').disabled,true);
+  assert.equal(byId('catcher-fields').disabled,true);
 }
 
 (async () => {

@@ -1,4 +1,4 @@
-"""Partner-specific AIS output and AISHub input controls."""
+"""Partner-specific AIS output and contributor input controls."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, Q
                                QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabBar, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
+from .ais_community import NAME as COMMUNITY
+
 
 ResultHandler = Callable[[dict[str, Any] | None, str | None], None]
 Dispatcher = Callable[[str, dict[str, Any] | None, ResultHandler], None]
@@ -20,6 +22,73 @@ def _label(text: str = '') -> QLabel:
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     return label
+
+
+class _CommunitySettings(QWidget):
+    def __init__(self, bounds: Callable[[], Iterable[float]] | None) -> None:
+        super().__init__()
+        form = QFormLayout(self)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.addRow(_label('AIS-catcher community · display only'))
+        form.addRow(_label('Use the approved API key, not the station sharing code. Choose either an area up to 4° on each side or up to 100 comma-separated MMSIs. Only this filter goes to AIS-catcher.'))
+        access = QLabel('<a style="color:#9fd1ff" href="https://www.aiscatcher.org/community-api">Contributor access and limits</a>')
+        access.setOpenExternalLinks(True)
+        access.setMinimumHeight(44)
+        form.addRow(access)
+        self.approved = QCheckBox('I have approved no-cost contributor access')
+        self.key = QLineEdit()
+        self.key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key.setMaxLength(1024)
+        self.clear_key = QCheckBox('Remove the saved key')
+        self.bounds = QLineEdit()
+        self.bounds.setPlaceholderText('north,south,west,east')
+        use_map = QPushButton('Use map bounds')
+        use_map.setEnabled(bounds is not None)
+        if bounds is not None:
+            use_map.clicked.connect(lambda: self.bounds.setText(','.join(map(str, bounds()))))
+        self.mmsi = QLineEdit()
+        self.mmsi.setMaxLength(999)
+        self.mmsi.setPlaceholderText('Nine-digit MMSIs')
+        self.age = QSpinBox()
+        self.age.setRange(1, 10)
+        self.interval = QSpinBox()
+        self.interval.setRange(120, 86400)
+        self.voyage = QCheckBox('Include voyage and identity details')
+        self.auto = QCheckBox('Request automatically while running')
+        form.addRow(self.approved)
+        form.addRow('AIS-catcher API key', self.key)
+        form.addRow(self.clear_key)
+        form.addRow('Bounds', self.bounds)
+        form.addRow(use_map)
+        form.addRow('MMSIs', self.mmsi)
+        form.addRow('Maximum age (minutes)', self.age)
+        form.addRow('Refresh interval (seconds)', self.interval)
+        form.addRow(self.voyage)
+        form.addRow(self.auto)
+        form.addRow(_label('One page of up to 100 reports per request, at most 30 per hour. Enable automatic requests on both tabs to alternate eligible providers. Each uses its own filters and interval.'))
+
+    def load(self, settings: dict[str, Any]) -> None:
+        self.key.clear()
+        self.key.setPlaceholderText('Saved · leave blank to keep' if settings.get('has_key') else 'No key saved')
+        self.clear_key.setChecked(False)
+        self.approved.setChecked(settings.get('approved', False))
+        self.bounds.setText(settings.get('bounds', ''))
+        self.mmsi.setText(settings.get('mmsi', ''))
+        self.age.setValue(settings.get('max_age_minutes', 10))
+        self.interval.setValue(settings.get('interval_seconds', 300))
+        self.voyage.setChecked(settings.get('voyage', True))
+        self.auto.setChecked(settings.get('automatic', False))
+
+    def changes(self) -> dict[str, Any]:
+        remove = self.clear_key.isChecked()
+        fields: dict[str, Any] = dict(bounds=self.bounds.text().strip(), mmsi=self.mmsi.text().strip(),
+                                      approved=not remove and self.approved.isChecked(), max_age_minutes=self.age.value(),
+                                      interval_seconds=self.interval.value(), automatic=not remove and self.auto.isChecked(),
+                                      voyage=self.voyage.isChecked())
+        if remove or self.key.text():
+            fields['api_key'] = '' if remove else self.key.text()
+        return fields
 
 
 class MarineSettings(QWidget):
@@ -70,6 +139,9 @@ class MarineSettings(QWidget):
         form.addRow(self.enable)
         self.hub = QWidget()
         form.addRow(self.hub)
+        self.community = _CommunitySettings(bounds)
+        form.addRow(self.community)
+        self.community.hide()
         form = QFormLayout(self.hub)
         form.setContentsMargins(0, 0, 0, 0)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -106,6 +178,7 @@ class MarineSettings(QWidget):
         form.addRow('Refresh interval (seconds)', self.interval)
         form.addRow(self.voyage)
         form.addRow(self.auto)
+        form.addRow(_label('Enable automatic requests here and on AIS-catcher to alternate eligible providers. Each uses its own filters and interval.'))
         self.station_id = QLineEdit()
         self.station_id.setPlaceholderText('Numeric AISHub station ID')
         self.check_station = QPushButton('Check station')
@@ -129,7 +202,7 @@ class MarineSettings(QWidget):
         self.partner.currentIndexChanged.connect(self.sites.setCurrentIndex)
         self.sites.currentChanged.connect(self._switch)
         self.save.clicked.connect(self._save)
-        self.request.clicked.connect(lambda: self._call('/api/marine/refresh', {}))
+        self.request.clicked.connect(self._positions)
         self.reload.clicked.connect(self._load)
         self._enable(False)
         if self.started:
@@ -163,6 +236,7 @@ class MarineSettings(QWidget):
             self.saved = {}
             self.drafts.clear()
             self.key.clear()
+            self.community.key.clear()
             self.station_id.clear()
             self._call('/api/marine/settings', None)
 
@@ -188,7 +262,9 @@ class MarineSettings(QWidget):
         name = self.partner.currentText()
         self.current = name
         self.hub.setVisible(name == 'AISHub')
-        self.request.setVisible(name == 'AISHub')
+        self.community.setVisible(name == COMMUNITY)
+        self.request.setVisible(name in ('AISHub', COMMUNITY))
+        self._request_state(not self.saved.get('blocked', True))
         self.save.setText('Save partner')
         self.save.setAccessibleName('Save ' + name)
         target = self.drafts.get(name, self.saved['destinations'].get(name, {}))
@@ -213,15 +289,25 @@ class MarineSettings(QWidget):
                          interval_seconds=self.interval.value(), automatic=self.auto.isChecked(), voyage=self.voyage.isChecked())
             if self.clear_key.isChecked() or self.key.text():
                 patch['api_key'] = '' if self.clear_key.isChecked() else self.key.text()
+        elif name == COMMUNITY:
+            patch['catcher'] = self.community.changes()
         self._call('/api/marine/settings', patch)
 
     def _enable(self, enabled: bool) -> None:
         self.sites.setEnabled(enabled)
         self.body.setEnabled(enabled)
         self.save.setEnabled(enabled)
-        has_key = enabled and self.saved['has_key']
-        self.request.setEnabled(has_key and any(self.saved.get(key) for key in ('bounds', 'mmsi', 'imo')))
-        self.check_station.setEnabled(has_key)
+        self._request_state(enabled)
+        self.check_station.setEnabled(enabled and bool(self.saved.get('has_key')))
+
+    def _request_state(self, enabled: bool) -> None:
+        settings = self.saved.get('catcher', {}) if self.current == COMMUNITY else self.saved
+        self.request.setToolTip(f'Request positions using the saved {self.current} filters')
+        self.request.setEnabled(enabled and bool(settings.get('has_key')) and
+                                any(settings.get(key) for key in ('bounds', 'mmsi', 'imo')))
+
+    def _positions(self) -> None:
+        self._call('/api/marine/refresh', {'provider': COMMUNITY} if self.current == COMMUNITY else {})
 
     def _station(self) -> None:
         identity = self.station_id.text().strip()
@@ -254,10 +340,10 @@ class MarineSettings(QWidget):
             self.status.setText(error or 'Shipping settings unavailable.')
             self._enable(bool(self.saved) and not self.saved['blocked'])
             return
-        self.status.setText(value['message'])
+        self.status.setText(value['message'] + (' · Automatic balancing on' if value.get('balanced') else ''))
         if self.refreshing:
             if value.get('request_pending'):
-                self.status.setText('AISHub is still working. Check the Ships panel for the result.')
+                self.status.setText('The provider is still working. Check the Ships panel for the result.')
             if value['blocked']:
                 self.saved['blocked'] = True
             self._enable(not value['blocked'])
@@ -274,6 +360,8 @@ class MarineSettings(QWidget):
         if self.pending_partner and not value['blocked']:
             self.select_partner(self.pending_partner)
             self.pending_partner = ''
+        if initial or self.current == COMMUNITY:
+            self.community.load(value.get('catcher', {}))
         if not initial and self.current != 'AISHub':
             return
         self.key.clear()

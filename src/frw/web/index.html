@@ -71,9 +71,10 @@
     </div>
     <p id="ships-state"></p>
     <a href="https://www.aishub.net/" target="_blank" rel="noopener noreferrer" id="marine-credit" hidden>Data: AISHub contributors</a>
+    <a href="https://www.aiscatcher.org/" target="_blank" rel="noopener noreferrer" id="community-credit" hidden>Data: AIS-catcher community</a>
     <div class="ship-controls">
       <input type="search" id="ships-search" aria-label="Search vessels" placeholder="Name, MMSI or destination">
-      <select id="ships-filter" aria-label="Vessel filter"><option>All targets</option><option>With position</option><option>No current fix</option><option>Beacons</option><option>Local AIS</option><option>AISHub</option></select>
+      <select id="ships-filter" aria-label="Vessel filter"><option>All targets</option><option>With position</option><option>No current fix</option><option>Beacons</option><option>Local AIS</option><option>AISHub</option><option>AIS-catcher</option></select>
       <select id="ships-sort" aria-label="Sort vessels by"><option value="">Most recent first</option></select>
       <button id="ships-order" class="secondary" type="button" hidden>Ascending</button>
       <label><input type="checkbox" id="ships-pause"> Pause list</label>
@@ -290,9 +291,25 @@
       <label>Refresh interval in seconds<input type="number" id="marine-interval" min="60" max="86400" required></label>
       <label><input type="checkbox" id="marine-voyage"> Include voyage and identity details</label>
       <label><input type="checkbox" id="marine-auto"> Request automatically while running</label>
+      <p>Enable automatic requests here and on AIS-catcher to alternate eligible providers. Each uses its own filters and interval.</p>
       <p>Check station sends the station ID and saved key without the position filters. The ID is not saved. Both requests share the one-minute limit.</p>
       <label>AISHub station ID<input id="marine-station-id" inputmode="numeric" placeholder="Numeric station ID" autocomplete="off"></label>
       <button class="secondary" type="button" id="marine-check-station">Check station</button>
+    </fieldset>
+    <fieldset id="catcher-fields" hidden disabled><legend>AIS-catcher community · receive only</legend>
+      <p>Use the approved contributor API key, not the station sharing code. Send either an area up to 4° per side or up to 100 comma-separated MMSIs to AIS-catcher.</p>
+      <p class="account-links"><a href="https://www.aiscatcher.org/community-api" target="_blank" rel="noopener noreferrer">Contributor access and limits</a></p>
+      <label><input type="checkbox" id="marine-catcher-approved"> I have approved no-cost contributor access</label>
+      <label>AIS-catcher API key<input type="password" id="marine-catcher-key" autocomplete="new-password" maxlength="1024"></label>
+      <label><input type="checkbox" id="marine-catcher-clear"> Remove saved key</label>
+      <label>Area: north, south, west, east<input id="marine-catcher-bounds" maxlength="100"></label>
+      <button class="secondary" id="marine-catcher-area" type="button">Use map bounds</button>
+      <label>Vessel MMSIs (nine digits)<input id="marine-catcher-mmsi" maxlength="999"></label>
+      <label>Maximum age in minutes<input id="marine-catcher-max-age" type="number" min="1" max="10" required></label>
+      <label>Refresh interval in seconds<input id="marine-catcher-interval" type="number" min="120" max="86400" required></label>
+      <label><input type="checkbox" id="marine-catcher-voyage"> Include voyage and identity details</label>
+      <label><input type="checkbox" id="marine-catcher-auto"> Request automatically while running</label>
+      <p>One page of up to 100 reports per request, at most 30 per hour. Enable automatic requests on both tabs to alternate eligible providers. Each uses its own filters and interval.</p>
     </fieldset>
     <p id="marine-feedback" role="status"></p>
     <button class="primary" type="submit" id="marine-save">Save settings</button>

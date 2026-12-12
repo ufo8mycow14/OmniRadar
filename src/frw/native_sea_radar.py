@@ -1,10 +1,21 @@
 """North-up AIS display over the Mercator map, referenced to the viewport centre."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+
+
+def marine_credits(rows: Iterable[Mapping[str, object]]) -> str:
+    sources = {row.get('data_source') for row in rows}
+    links = []
+    if 'AISHub' in sources:
+        links.append('<a style="color: #9fd1ff" href="https://www.aishub.net/">Data: AISHub contributors</a>')
+    if 'AIS-catcher' in sources:
+        links.append('<a style="color: #9fd1ff" href="https://www.aiscatcher.org/">Data: AIS-catcher community</a>')
+    return '<br>'.join(links)
 
 
 def ring_scale(width: int, height: int, latitude: float, world_size: float) -> tuple[int, float, float]:

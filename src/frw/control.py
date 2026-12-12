@@ -857,10 +857,12 @@ class Controller:
                 return ControlResult(200, marine_service.configure_marine(data))
             if not data:
                 marine_service.marine.request()
+            elif set(data) == {'provider'} and isinstance(data['provider'], str):
+                marine_service.marine.request(provider=data['provider'])
             elif set(data) == {'station_id'} and isinstance(data['station_id'], str):
                 marine_service.marine.request(station_id=data['station_id'])
             else:
-                raise ConfigError('Request saved marine filters or supply one AISHub station ID.')
+                raise ConfigError('Request saved marine filters, select a provider or supply one AISHub station ID.')
             return ControlResult(200, marine_service.marine.settings())
         if path == '/api/airframes/start':
             if data:

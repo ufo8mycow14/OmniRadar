@@ -20,7 +20,7 @@ from .airport_paths import WIND_DEGREES, classify_live_flow, runways_for_wind, t
 from .spatial import Bounds, CollisionIndex
 from .aircraft_symbols import FIREFIGHTING_ROLES, aircraft_symbol, firefighting_role, symbol_radius
 from .native_symbols import draw_aircraft_symbol
-from .native_sea_radar import draw_ais_symbol, draw_scope
+from .native_sea_radar import draw_ais_symbol, draw_scope, marine_credits
 from .native_weather import WeatherOverlay
 from .waypoints import Waypoint, WaypointCatalog, directional_waypoint
 from .display import (DISPLAY_DEFAULT, aircraft_hover_html, destination_point, is_emergency,
@@ -647,7 +647,8 @@ class _MapCanvas(QWidget):
             selected = ship['mmsi'] == self.selected_ship
             beacon = ship.get('emergency')
             local_colour = '#72ffb4' if self.sea_radar else '#49d6ff'
-            colour = '#ff667b' if beacon else '#ffd168' if selected else '#cbafff' if ship.get('data_source') == 'AISHub' else local_colour
+            partner = ship.get('data_source') in ('AISHub', 'AIS-catcher')
+            colour = '#ff667b' if beacon else '#ffd168' if selected else '#cbafff' if partner else local_colour
             painter.save()
             painter.translate(point)
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1689,8 +1690,8 @@ class NativeMap(QWidget):
 
     def _update_attribution(self) -> None:
         base = '© <a style="color: #9fd1ff" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
-        if any(row.get('data_source') == 'AISHub' for row in self.canvas.ships):
-            base += '<br><a style="color: #9fd1ff" href="https://www.aishub.net/">Data: AISHub contributors</a>'
+        if credits := marine_credits(self.canvas.ships):
+            base += '<br>' + credits
         if base != self.attribution.text():
             self.attribution.setText(base)
             if self.attribution.parent() is self.canvas:

@@ -67,7 +67,7 @@ html:has(#station-settings[open]) { overflow: hidden; }
 @media (min-width: 760px) {
   .shell .station-form fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
   .shell .station-form fieldset :is(p, button[type=submit], label:has([name=mmsi]), label:has(#marine-source)) { grid-column: 1 / -1; }
-  .shell .station-form #marine-area { margin-bottom: 10px; }
+  .shell .station-form :is(#marine-area,#marine-catcher-area) { margin-bottom: 10px; }
 }
 .shell :is(#watch-events,#ship-notification) { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .shell #ship-notification { margin-bottom: 12px; background: #ffe09a; color: #201804; }
@@ -102,7 +102,7 @@ body:has(#page-overview:not([hidden])) .workspace-grid .shipping { align-self: s
 .shell .page .shipping .shipping-list { margin: 0; max-height: 216px; }
 .shell .page .shipping pre { margin: 4px 0; max-height: 150px; }
 .shell .page .shipping p { margin: 0; }
-.shell #marine-credit:not([hidden]) { display: inline-flex; align-items: center; min-height: 44px; }
+.shell :is(#marine-credit,#community-credit):not([hidden]) { display: inline-flex; align-items: center; min-height: 44px; }
 .sidebar #quit, #page-overview .workspace-grid .workspace-widget th button[data-sort-aircraft],
 body:has(#page-overview:not([hidden])) .workspace-widget #search,
 body:has(#page-overview:not([hidden])) #acars-widget :is(#acars-protocol-filter,#acars-clear,#acars-filter) {

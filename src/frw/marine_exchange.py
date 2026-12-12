@@ -22,6 +22,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
+from . import ais_community
 from .api_data_providers import _NoRedirectHandler
 from .ais_messages import BEACONS, NAVIGATION, turn_rate
 from .config import ConfigError, protect
@@ -30,6 +31,7 @@ from .fr24_api import validate_api_settings
 
 PARTNERS = {
     'AISHub': 'Request a station assignment. API access depends on qualifying coverage, not simply registering.',
+    ais_community.NAME: 'Register a non-AIS-catcher station for an assigned UDP port. Only forward genuine local reception. A separate API key needs approval.',
     'VesselFinder': 'Request an AIS partnership. Premium website access is not an API key.',
     'MyShipTracking': 'Confirm a station agreement and assigned feed destination first.',
     'MarineTraffic': 'Use the assigned station destination. A contributor return stream is not a REST API key.',
@@ -45,7 +47,7 @@ PARTNERS = {
 }
 DEFAULTS: dict[str, Any] = {'destinations': {}, 'bounds': '', 'mmsi': '', 'imo': '', 'max_age_minutes': 10,
                             'interval_seconds': 300,
-                            'automatic': False, 'voyage': True, 'api_key': ''}
+                            'automatic': False, 'voyage': True, 'api_key': '', 'catcher': ais_community.DEFAULTS}
 MAX_RESPONSE = 4 * 1024 * 1024
 MAX_TRACKS = 2000
 
@@ -66,6 +68,7 @@ def _address(host: str) -> str:
 def _validated(settings: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(settings, dict) or set(settings) != set(DEFAULTS):
         raise ConfigError('Unknown marine setting.')
+    ais_community.validate(settings['catcher'])
     if any(type(settings[key]) is not bool for key in ('automatic', 'voyage')):
         raise ConfigError('Select a valid marine request mode.')
     interval = settings['interval_seconds']
@@ -249,6 +252,8 @@ def _with_local_identity(position: dict[str, Any], local: dict[str, Any]) -> dic
     inherited = []
     for fields in (('name',), ('callsign',), ('imo',), ('ship_type',), ('to_bow', 'to_stern'),
                    ('to_port', 'to_starboard'), ('destination',), ('eta_utc',), ('draught_metres',)):
+        if (fields[0] == 'to_bow' and 'length_m' in position) or (fields[0] == 'to_port' and 'beam_m' in position):
+            continue
         if not any(field in position for field in fields):
             for field in fields:
                 if field in local:
@@ -277,6 +282,12 @@ class MarineExchange:
         self._rows: list[dict[str, Any]] = []
         self._retry = 0.0
         self._last_positions: float | None = None
+        self._community_retry = 0.0
+        self._community_last: float | None = None
+        self._community_rows: dict[str, dict[str, Any]] = {}
+        self._community_expire = 0
+        self._cursor = ''
+        self._paging = False
         self._message = 'No API request yet.'
         self._blocked = False
         self._closed = False
@@ -292,7 +303,13 @@ class MarineExchange:
                 saved = data['settings']
                 if not isinstance(saved, dict):
                     raise ValueError
-                self._settings = _validated({'imo': '', 'max_age_minutes': 10, **saved})
+                community_retry = _saved_time(data.get('catcher_retry', 0))
+                community_last = data.get('catcher_last')
+                if community_last is not None:
+                    community_last = _saved_time(community_last)
+                self._settings = _validated({'imo': '', 'max_age_minutes': 10, 'catcher': ais_community.DEFAULTS.copy(), **saved})
+                self._community_retry = community_retry
+                self._community_last = community_last
                 self._retry = retry
                 self._last_positions = last_positions
             except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
@@ -300,7 +317,8 @@ class MarineExchange:
                 self._message = 'Marine settings could not be unlocked. Nothing will be sent.'
 
     def _save(self, settings: dict[str, Any]) -> None:
-        raw = json.dumps({'settings': settings, 'retry': self._retry, 'last_positions': self._last_positions},
+        raw = json.dumps({'settings': settings, 'retry': self._retry, 'last_positions': self._last_positions,
+                          'catcher_retry': self._community_retry, 'catcher_last': self._community_last},
                          allow_nan=False).encode()
         if os.name == 'nt':
             raw = protect(raw)
@@ -318,6 +336,10 @@ class MarineExchange:
         with self._lock:
             result = deepcopy(self._settings)
             result['has_key'] = bool(result.pop('api_key'))
+            community = result['catcher']
+            community.update(has_key=bool(community.pop('api_key')), more=self._paging,
+                             retry_seconds=max(0, math.ceil(self._community_retry - self._clock())))
+            result['balanced'] = bool(result['automatic'] and community['automatic'])
             result.update(partners=dict(PARTNERS), blocked=self._blocked, message=self._message, revision=self._revision,
                           request_pending=bool(self._reader and self._reader.is_alive()),
                           counts=deepcopy(self._counters), retry_seconds=max(0, math.ceil(self._retry - self._clock())))
@@ -335,13 +357,23 @@ class MarineExchange:
                 raise ConfigError('Shipping settings changed. Reopen connections and try again.')
             if self._worker or self._reader and self._reader.is_alive():
                 raise ConfigError('Stop marine sharing and wait for any API request to finish before saving.')
+            if 'catcher' in patch:
+                if not isinstance(patch['catcher'], dict):
+                    raise ConfigError('AIS-catcher settings must be an object.')
+                patch['catcher'] = {**self._settings['catcher'], **patch['catcher']}
             settings = _validated(deepcopy({**self._settings, **patch}))
             if any(entry['enabled'] and entry['source'] not in sources for entry in settings['destinations'].values()):
                 raise ConfigError('Enable a local serial AIS profile before enabling a partner feed.')
             self._save(settings)
+            if any(settings[key] != self._settings[key] for key in ('api_key', 'mmsi', 'bounds', 'imo', 'voyage', 'max_age_minutes')):
+                self._rows.clear()
+            if any(settings['catcher'][key] != self._settings['catcher'][key]
+                   for key in ('api_key', 'mmsi', 'bounds', 'voyage', 'max_age_minutes')):
+                self._community_rows.clear()
+                self._cursor = ''
+                self._paging = False
             self._settings = settings
             self._revision += 1
-            self._rows.clear()
             self._counters.clear()
             self._message = 'Saved. No provider response yet.'
             return self.settings()
@@ -370,11 +402,13 @@ class MarineExchange:
         with self._lock:
             self._closed = True
             self._rows.clear()
+            self._community_rows.clear()
+            self._cursor = ''
             reader = self._reader
         if reader and reader.is_alive():
             reader.join(13)
             if reader.is_alive():
-                raise ConfigError('Waiting for the AISHub request to finish.')
+                raise ConfigError('Waiting for the marine request to finish.')
 
     def _count(self, name: str, key: str) -> None:
         with self._lock:
@@ -410,7 +444,20 @@ class MarineExchange:
             else:
                 self._count(name, 'sent')
 
-    def request(self, automatic: bool = False, *, station_id: str | None = None) -> None:
+    def _next_provider(self, now: float) -> str:
+        slots = (('AISHub', self._settings, self._last_positions, self._retry),
+                 (ais_community.NAME, self._settings['catcher'], self._community_last, self._community_retry))
+        due: list[tuple[float, str]] = []
+        for name, config, previous, retry in slots:
+            if not config['automatic']:
+                continue
+            if previous is not None and now < previous + 60:
+                return ''
+            if now >= retry and (previous is None or now >= previous + config['interval_seconds']):
+                due.append((previous if previous is not None else -1.0, name))
+        return min(due, key=lambda slot: slot[0])[1] if due else ''
+
+    def request(self, automatic: bool = False, *, station_id: str | None = None, provider: str = 'AISHub') -> None:
         with self._lock:
             now = self._clock()
             settings = self._settings
@@ -418,46 +465,80 @@ class MarineExchange:
                 if not automatic:
                     raise ConfigError('Marine requests are unavailable.')
                 return
+            if provider not in ('AISHub', ais_community.NAME) or station_id is not None and provider != 'AISHub':
+                raise ConfigError('Choose a supported marine provider.')
             if station_id is not None:
                 if automatic or not isinstance(station_id, str) or not re.fullmatch(r'[1-9][0-9]{0,9}', station_id):
                     raise ConfigError('Enter one numeric AISHub station ID.')
-            elif automatic and (not settings['automatic'] or self._last_positions is not None and
-                                now < self._last_positions + settings['interval_seconds']):
-                return
+            if automatic:
+                provider = self._next_provider(now)
+                if not provider:
+                    return
+            community = provider == ais_community.NAME
+            if community:
+                settings = settings['catcher']
             if not settings['api_key']:
-                raise ConfigError('Save an AISHub contributor key before requesting data.')
-            if station_id is None and not (settings['bounds'] or settings['mmsi'] or settings['imo']):
-                raise ConfigError('Save an area, MMSIs or IMO numbers before requesting positions.')
-            if now < self._retry or self._reader and self._reader.is_alive():
+                raise ConfigError(f'Save the {provider} contributor API key before requesting data.')
+            if station_id is None and not (settings['bounds'] or settings['mmsi'] or settings.get('imo')):
+                raise ConfigError(f'Save a {provider} position filter before requesting data.')
+            retry = self._community_retry if community else self._retry
+            if now < retry or self._reader and self._reader.is_alive():
                 if not automatic:
-                    raise ConfigError('AISHub is busy or cooling down. Wait before requesting again.')
+                    raise ConfigError(f'{provider} is busy or cooling down. Wait before requesting again.')
                 return
-            self._retry = now + 60
-            if station_id is None:
-                self._last_positions = now
-            self._message = 'Checking AISHub station…' if station_id else 'Requesting AISHub data…'
-            self._reader = threading.Thread(target=self._read, args=(station_id,), daemon=True, name='marine-api')
+            if community:
+                self._community_retry = now + ais_community.MIN_INTERVAL
+                self._community_last = now
+            else:
+                self._retry = now + 60
+                if station_id is None:
+                    self._last_positions = now
+            self._message = 'Checking AISHub station…' if station_id else f'Requesting {provider} data…'
+            self._reader = threading.Thread(target=self._read, args=(provider, station_id), daemon=True, name='marine-api')
             self._reader.start()
 
-    def _read(self, station_id: str | None) -> None:
+    def _merge_page(self, page: ais_community.Page) -> None:
+        now = self._clock()
+        self._cursor, self._paging = page.cursor, page.another_page
+        self._community_expire = page.expire
+        if page.replace:
+            self._community_rows.clear()
+        for row in page.rows:
+            previous = self._community_rows.get(row['mmsi'])
+            if previous is None or previous['position_received_at'] <= row['position_received_at']:
+                self._community_rows[row['mmsi']] = row
+        self._community_rows = {identity: row for identity, row in self._community_rows.items()
+                                if 0 <= now - row['position_received_at'] <= page.expire}
+
+    def _read(self, provider: str, station_id: str | None) -> None:
         delay = 0
         try:
             self._save(self._settings)
         except (OSError, ValueError):
             with self._lock:
-                self._message = 'Could not reserve a request. AISHub paused.'
+                self._message = 'Could not reserve a request. Marine requests paused.'
                 self._blocked = True
             return
         with self._lock:
             if self._closed:
                 return
         rows: list[dict[str, Any]] | None = None
+        page: ais_community.Page | None = None
         try:
             if station_id is not None:
                 message = _station_summary(self._settings['api_key'], station_id)
+            elif provider == ais_community.NAME:
+                page = ais_community.fetch(self._settings['catcher'], self._clock, self._cursor, self._paging)
+                message = f'AIS-catcher community · {len(page.rows)} recent positions on this page.'
+                if page.another_page:
+                    message += ' More available on the next request.'
+                if page.exhausted:
+                    delay = 3600
+                    message += ' Hourly allowance used.'
             else:
                 latest: dict[str, dict[str, Any]] = {}
-                for row in self._fetch(self._settings, self._clock()):
+                hub = {key: value for key, value in self._settings.items() if key not in ('catcher', 'destinations')}
+                for row in self._fetch(hub, self._clock()):
                     previous = latest.get(row['mmsi'])
                     if previous is None or row['position_received_at'] > previous['position_received_at']:
                         latest[row['mmsi']] = row
@@ -469,17 +550,29 @@ class MarineExchange:
                 delay = min(int(header), 86400) if re.fullmatch(r'[0-9]{1,8}', header) else 300
                 if error.code in (401, 403):
                     delay = 86400
-                message = f'AISHub HTTP {error.code}. Check access and request limits.'
+                if provider == ais_community.NAME and error.code == 429 and not re.fullmatch(r'[0-9]{1,8}', header):
+                    delay = 3600
+                message = f'{provider} HTTP {error.code}. Check access and request limits.'
+                if provider == ais_community.NAME and error.code == 400 and self._cursor:
+                    with self._lock:
+                        self._cursor = ''
+                        self._paging = False
+                    message = 'AIS-catcher rejected the continuation. The next request will start a new listing.'
         except (ValueError, OSError, HTTPException, TypeError, RecursionError, OverflowError):
             message = ('No matching station update from AISHub. Check the ID and access.' if station_id else
-                       'No usable AISHub response. Check the connection, key and vessel filters.')
+                       f'No usable {provider} response. Check the connection, key and vessel filters.')
             delay = 300
         with self._lock:
             self._message = message
             if rows is not None and not self._closed:
                 self._rows = rows
+            if page is not None and not self._closed:
+                self._merge_page(page)
             if delay:
-                self._retry = max(self._retry, self._clock() + delay)
+                if provider == ais_community.NAME:
+                    self._community_retry = max(self._community_retry, self._clock() + delay)
+                else:
+                    self._retry = max(self._retry, self._clock() + delay)
         if delay:
             try:
                 self._save(self._settings)
@@ -494,6 +587,11 @@ class MarineExchange:
             max_age = self._settings['max_age_minutes'] * 60
             tracks = local['tracks']
             available = {row['mmsi']: row for row in self._rows if 0 <= now - row['position_received_at'] <= max_age}
+            for identity, candidate in self._community_rows.items():
+                current = available.get(identity)
+                if (0 <= now - candidate['position_received_at'] <= self._community_expire and
+                        (current is None or current['position_received_at'] < candidate['position_received_at'])):
+                    available[identity] = candidate
             remote = len(available)
             for index, row in enumerate(tracks):
                 position = available.pop(row['mmsi'], None)

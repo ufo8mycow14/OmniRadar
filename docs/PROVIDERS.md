@@ -29,13 +29,14 @@ Open **Settings → Data sharing → Marine** for individual partner tabs. On Wi
 
 For local reception choose **Air + sea** or **Sea**, then **Shipping → AIS sources**. Configure a serial AIS profile, usually 38,400 baud. A physical USB serial device and driver are required. Optional GGA/RMC fixes and own-vessel VDO stay local. Radio reception does not require a contributor account.
 
-**Shipping → Sharing** provides named slots for partner-assigned public UDP destinations. Only enable one after the partner confirms that it accepts your station and this transport. These slots send received AIVDM sentences, including their payloads, unencrypted. They are not thirteen signed-in service integrations. They do not implement proprietary authentication, TLS uploads or automatic enrolment. Leave any unconfirmed destination off. A partner may disclose your position or coverage publicly.
+**Shipping → Sharing** provides named slots for partner-assigned public UDP destinations. Only enable one after the partner confirms that it accepts your station and this transport. These slots send received AIVDM sentences, including their payloads, unencrypted. The fourteen tabs are not signed-in service integrations. They do not implement proprietary authentication, TLS uploads or automatic enrolment. Leave any unconfirmed destination off. A partner may disclose your position or coverage publicly.
 
 Before changing the serial port, disabling the source or deleting it, stop the sources and disable every destination assigned to that source. Save, make the change, then check the new assignment before opting back in. This prevents a replacement receiver from silently inheriting an upload agreement.
 
 | Partner | What to confirm before enabling |
 | --- | --- |
 | [AISHub](https://www.aishub.net/join-us) | Check station coverage and public location terms. Registration alone does not qualify for [API access](https://www.aishub.net/api). |
+| [AIS-catcher community](https://www.aiscatcher.org/addstation) | For a separate serial receiver choose the non-AIS-catcher UDP option. Use only your assigned host and port, and only what your antenna actually receives. The API key is separate. |
 | [VesselFinder](https://stations.vesselfinder.com/become-partner) | Confirm the assigned feed. A Premium website account is not proof of API access. |
 | [MyShipTracking](https://api.myshiptracking.com/api-pricing) | Obtain a station assignment and endpoint. The advertised trial credits do not establish an ongoing free contributor API allowance. |
 | MarineTraffic | Use a current station assignment. A contributor stream of your own data is not a network-wide REST key. Do not feed a return stream back to a provider. |
@@ -46,7 +47,20 @@ Before changing the serial port, disabling the source or deleting it, stop the s
 | Shiptracker.live, CruiseMapper, VesselsValue | No verified self-service receiver or contributor API contract here. Keep disabled pending confirmation. |
 | Spire Maritime, Kpler | Ask the current partner network about station provisioning. Do not assume a commercial feed is included. |
 
-**AISHub is the only implemented marine read adapter.** No second qualifying free contributor API was established, so there is no cross-provider marine balancing. The aviation policy does not spend a marine allowance. Do not redistribute imported data.
+### Automatic marine requests
+
+Enable automatic position requests on each eligible tab separately. With both enabled, OmniRadar chooses the least recently queried provider that is due. It leaves at least one minute between scheduled position requests. A service in cooldown is skipped; the other can continue on its own schedule. One provider never receives the other provider’s key or filters. **Get positions** requests only the selected provider. The aviation scheduler is independent.
+
+Only use the contributor benefits approved for your account. No billing or trial service is selected automatically. No imported positions are sent back to either service. The map and Ships panel prefer current local fixes, then the most recent unexpired provider report per vessel. A provider’s last-heard time may not be the time of a GPS fix. These volunteer reports are not for navigation.
+
+### AIS-catcher community
+
+1. Register the real station with the [community map](https://www.aiscatcher.org/addstation). After at least two weeks of genuine reception, the owner may request a key under **Edit your station → API**. Approval is separate. Never forward practice data, replays, another receiver’s internet stream or provider results.
+2. After confirming no-cost access, select **Settings → Data sharing → Marine → AIS-catcher**. Confirm eligibility and enter the approved **API key**, not the station sharing code. Leave uploads off if another client already supplies the station. Save either a box no larger than 4° per side or 1–100 comma-separated nine-digit MMSIs, not both.
+3. Choose an age of 1–10 minutes and an interval of 120–86,400 seconds. Enable voyage details if wanted. Save, then use **Get positions** or enable automatic requests. Each request uses one page of up to 100 rows. More pages wait for another request. Smaller areas help on busy coasts.
+4. The [community API](https://www.aiscatcher.org/community-api) allows 30 calls per hour per key. Allow for other clients. OmniRadar uses incremental polling in the current session and preserves its local cooldown after restarting. If the key is exposed, revoke it on the station page. **Remove the saved key** stops these automatic reads when saved; it does not revoke the key or change a UDP assignment.
+
+### AISHub
 
 1. Stop radio sources and open **Settings → Data sharing → Marine → AISHub**. Save a contributor key. An assigned UDP feed is separate and is not required to check a station.
 2. For **Get positions**, save a small area or enter up to 20 comma-separated nine-digit MMSIs or seven-digit IMO numbers per list. Set the maximum age (1–10 minutes) separately from the automatic request interval (60–86,400 seconds). The voyage option controls which identity and voyage fields are retained for display, not which fields the provider transmits. Requests use saved filters, not the open draft.

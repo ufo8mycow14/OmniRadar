@@ -5,7 +5,12 @@ const FrwMap=(()=>{
   const aircraft=new Map();
   const flarm=new Map();
   const marine=new Map();
-  let traffic='air',vessels=[],lastFlarm=[],selectedVessel='',selectVessel=null,credited=false;
+  let traffic='air',vessels=[],lastFlarm=[],selectedVessel='',selectVessel=null;
+  const credited=new Set();
+  const providers=new Map([
+    ['AISHub','<a href="https://www.aishub.net/" target="_blank" rel="noopener noreferrer">Data: AISHub contributors</a>'],
+    ['AIS-catcher','<a href="https://www.aiscatcher.org/" target="_blank" rel="noopener noreferrer">Data: AIS-catcher community</a>']
+  ]);
   const rangeRings=[];
   const viewKey='frw-airspace-view';
   const seaKey='omniradar-sea-view';
@@ -265,12 +270,11 @@ const FrwMap=(()=>{
     for(const [identity,entry] of marine){
       if(!visible.has(identity)){entry.marker.remove();marine.delete(identity);}
     }
-    const remote=vessels.some(row=>row.data_source==='AISHub');
-    const credit='<a href="https://www.aishub.net/" target="_blank" rel="noopener noreferrer">Data: AISHub contributors</a>';
-    if(remote!==credited){
-      if(remote)map.attributionControl?.addAttribution(credit);
-      else map.attributionControl?.removeAttribution(credit);
-      credited=remote;
+    for(const [name,credit] of providers){
+      const shown=vessels.some(row=>row.data_source===name);
+      if(shown===credited.has(name))continue;
+      if(shown){map.attributionControl?.addAttribution(credit);credited.add(name);}
+      else{map.attributionControl?.removeAttribution(credit);credited.delete(name);}
     }
     for(const row of vessels){
       const identity=row.mmsi,chosen=selectedVessel===identity;
@@ -284,7 +288,7 @@ const FrwMap=(()=>{
       let entry=marine.get(identity);
       if(entry?.key===key)continue;
       const content=document.createElement('div');
-      content.className='marine-marker'+(row.emergency?' beacon':row.data_source==='AISHub'?' partner':'')+(chosen?' chosen':'');
+      content.className='marine-marker'+(row.emergency?' beacon':providers.has(row.data_source)?' partner':'')+(chosen?' chosen':'');
       const symbol=document.createElement('span');
       if(Number.isFinite(bearing)){
         symbol.className='bow';symbol.style.transform=`rotate(${bearing}deg)`;

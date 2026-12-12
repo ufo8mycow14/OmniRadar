@@ -1,5 +1,12 @@
 # Changes
 
+## 2.4.0 — Balance marine contributor requests · 13 December 2026
+
+- **feat(marine):** Add an AIS-catcher community tab for stations with an assigned UDP destination or approved no-cost read access. Sending and receiving remain independent and off by default.
+- **feat(api):** Alternate eligible AISHub and AIS-catcher position requests. Keep each service’s filter, credentials, interval, wait after errors and allowance separate. An explicit manual request never switches providers.
+- **feat(ships):** Display the most recent eligible provider report per MMSI when a local fix is unavailable. Show vessel class, transponder, flag code, dimensions, recognised destination and provider attribution when returned. Imported positions never trigger local watches or go back to a partner.
+- **test(marine):** Exercise incremental pages, expiry, per-hour pacing, failed reservations, account isolation, practice mode and migration with synthetic replies. No partner sign-up or live account test is implied.
+
 ## 2.3.7 — Select nearby ships and aircraft · 13 December 2026
 
 - **fix(map):** When a vessel and an aircraft are close together, desktop clicks now select the nearest symbol within reach rather than always choosing the aircraft. The topmost symbol wins an exact tie. Aircraft labels still open details outside the symbol targets.

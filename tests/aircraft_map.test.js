@@ -340,6 +340,11 @@ assert.equal(credits.size,1);
 assert.match([...credits][0],/Data: AISHub contributors/);
 frwMap.setShipping('both',[{...vessel, data_source:'AISHub',latitude:1.25,longitude:2.75}]);
 assert.deepEqual(Array.from(vesselMarker.point),[1.25,2.75]);
+frwMap.setShipping('both',[{...vessel,data_source:'AISHub'},{...vessel,mmsi:'987654321',data_source:'AIS-catcher'}]);
+assert.equal(credits.size,2);
+frwMap.setShipping('both',[{...vessel,data_source:'AIS-catcher'}]);
+assert.equal(credits.size,1);
+assert.match([...credits][0],/Data: AIS-catcher community/);
 frwMap.setShipping('both',[{...vessel, position_current:false}]);
 assert.equal(credits.size,0);
 

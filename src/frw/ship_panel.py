@@ -36,6 +36,8 @@ def describe_tracks(feed: dict[str, Any], station: tuple[float | None, float | N
     for row in feed['tracks']:
         row['vessel'] = vessel_name(row)
         row['position'] = 'Current' if row['position_current'] else 'No current fix'
+        if row.get('position_time_estimated'):
+            row['position'] = 'Last reported · fix time unknown'
         source = row.get('position_source', row.get('source_id'))
         if source in profiles:
             row['receiver'] = profiles[source]
@@ -53,7 +55,7 @@ def describe_tracks(feed: dict[str, Any], station: tuple[float | None, float | N
                 row[key] = row[first] + row[second]
         for field, key in (('first_seen', 'first_utc'), ('last_seen', 'last_utc'),
                            ('position_received_at', 'position_utc'), ('identity_received_at', 'identity_utc')):
-            if field in row:
+            if field in row and not (key == 'position_utc' and row.get('position_time_estimated')):
                 row[key] = _utc(row[field])
         eta = row.get('eta_utc')
         if isinstance(eta, dict):
@@ -70,15 +72,15 @@ def detail_text(row: dict[str, Any], messages: list[dict[str, Any]]) -> str:
     if not row:
         return ''
     groups = (
-        ('Identity', 'vessel mmsi callsign imo ship_type target emergency own_vessel'),
+        ('Identity', 'vessel mmsi callsign imo ship_type vessel_class transponder_type country target emergency own_vessel'),
         ('Position & movement', 'position latitude longitude range_nm bearing_deg speed_over_ground_knots course_over_ground_deg heading_deg rate_of_turn_deg_per_min navigation_status_name navigation_status position_utc'),
-        ('Voyage & dimensions', 'destination eta length_m beam_m draught_metres to_bow to_stern to_port to_starboard'),
+        ('Voyage & dimensions', 'destination bound_for eta length_m beam_m draught_metres to_bow to_stern to_port to_starboard'),
         ('Reception', 'data_source receiver channel title last_report_receiver last_report_channel message_type reports first_utc last_utc identity_source identity_utc'),
     )
     labels = dict(COLUMNS)
     lines: list[str] = []
     shown = {'source_id', 'position_source', 'first_seen', 'last_seen', 'received_at', 'position_received_at',
-             'identity_received_at', 'position_current', 'position_channel', 'utc', 'latest_report'}
+             'identity_received_at', 'position_current', 'position_time_estimated', 'position_channel', 'utc', 'latest_report'}
     for title, fields in groups:
         values = []
         for key in fields.split():

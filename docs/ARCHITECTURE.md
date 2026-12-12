@@ -20,8 +20,13 @@ flowchart LR
     wx -->|One hour maximum| ships
     parser -->|Fresh local AIS only| watches[Ship watches and session events]
     watches --> controller
-    aishub[AISHub contributor API] -->|Expiring overlay| ships
+    schedule[Marine request scheduler] -->|Separate filters and reservation| aishub[AISHub contributor API]
+    schedule -->|One page per slot| community[AIS-catcher community API]
+    aishub -->|Expiring full listing| remote[Newest eligible report per MMSI]
+    community -->|Bounded pages then incremental polls| remote
+    remote -->|Never replace a current local fix| ships
     aishub -->|Manual station summary only| controller
+    controller -->|Explicit provider or automatic tick| schedule
     provider[Aircraft API adapters] -->|Display only| results[Cached results]
     local --> controller[Controller]
     receiver --> controller
@@ -39,7 +44,7 @@ flowchart LR
 
 - The loopback adapter shares simultaneous status polls only within the same response format. A write disconnects pending reads from subsequent callers. The browser reconstructs field times, ages and sources before rendering. Other clients retain the default JSON format, and the native desktop bypasses the HTTP adapter entirely.
 - `native_settings.py` hosts a parent-owned, screen-bounded Qt dialog. Settings pages are distinct from `NativeWorkspacePages`; only monitoring panels participate in docking. The browser uses a native modal dialog with a narrow section selector. Neither client creates a new live receiver when opening settings.
-- `ship_panel.py` defines the 28 ship columns and optional per-MMSI detail. `ship_alerts.py` evaluates fresh local reports before the AISHub display merge, independent of the selected projection, filters and panel visibility. Watch preferences use a revision and atomic file replacement. Recent events, rate limits and acknowledgements are session-local. There is no marine forwarding to aircraft alert services.
+- `ship_panel.py` defines the 28 ship columns and optional per-MMSI detail. `ship_alerts.py` evaluates fresh local reports before the display-only provider merge, independent of the selected projection, filters and panel visibility. Watch preferences use a revision and atomic file replacement. Recent events, rate limits and acknowledgements are session-local. There is no marine forwarding to aircraft alert services.
 
 - `runtime.py` owns the receiver lifecycle. Adapters provide decoded reports or raw messages. A decoded position is not a timestamped raw frame. Display-only results cannot become contributions, statistics, alert evidence or new local reception.
 - `radio_sources.py` isolates radio profiles. `ais_reports.py` keeps one identity and latest report per MMSI, plus at most eight sets of position and movement fields, one per receiver. `ais_messages.py` decodes AIS type-specific fields. Text, maritime weather and GPS are distinct from aircraft ACARS.
