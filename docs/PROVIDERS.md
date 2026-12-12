@@ -31,7 +31,7 @@ Before changing the serial port, disabling the source or deleting it, stop the s
 | --- | --- |
 | [AISHub](https://www.aishub.net/join-us) | Check station coverage and public location terms. Registration alone does not qualify for [API access](https://www.aishub.net/api). |
 | [VesselFinder](https://stations.vesselfinder.com/become-partner) | Confirm the assigned feed. A Premium website account is not proof of API access. |
-| MyShipTracking | Obtain current partner instructions, station assignment and endpoint. |
+| [MyShipTracking](https://api.myshiptracking.com/api-pricing) | Obtain a station assignment and endpoint. The advertised trial credits do not establish an ongoing free contributor API allowance. |
 | MarineTraffic | Use a current station assignment. A contributor stream of your own data is not a network-wide REST key. Do not feed a return stream back to a provider. |
 | [ShipXplorer](https://www.shipxplorer.com/addcoverage) | Confirm NMEA over UDP and the assigned endpoint in the coverage process. |
 | [PocketMariner / Boat Beacon](https://pocketmariner.com/ais-ship-tracking/cover-your-area/set-up-and-ais-shore-station/) | Confirm the UDP destination or request a dedicated station port. A station web view is not a contributor API contract. |

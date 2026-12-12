@@ -1286,6 +1286,8 @@ class NativeMap(QWidget):
                                     (self.map_button, 'Tilted map with aircraft raised above their positions. '
                                                      'Height is illustrative, not terrain clearance.')):
             button.setCheckable(True)
+            if button is not self.radar_button:
+                button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
             button.setMinimumHeight(44)
             button.setAccessibleName(button.text())
             button.setAccessibleDescription(description)
@@ -1362,6 +1364,7 @@ class NativeMap(QWidget):
         self.view_buttons.get(mode, self.radar_button).setChecked(True)
 
     def _switch_view(self, button: QPushButton, checked: bool) -> None:
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus if checked else Qt.FocusPolicy.ClickFocus)
         if not checked:
             return
         self.canvas.view_mode = next(key for key, item in self.view_buttons.items() if item is button)

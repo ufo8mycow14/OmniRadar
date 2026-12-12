@@ -1,5 +1,10 @@
 # Changes
 
+## 2.3.5 — Keyboard access to Sea and the three map views · 13 December 2026
+
+- **fix(desktop):** Keep focus in Traffic when the Ships panel opens. Press Down twice from Air to reach Sea. Tab and Shift+Tab now enter the view switch on the selected button, including after a menu or traffic change.
+- **fix(map):** Restore Marine Radar when the browser starts in Sea with an invalid saved view. Keep valid manual choices and the separate air view.
+
 ## 2.3.4 — Radar preferences and browser performance · 13 December 2026
 
 - **fix(desktop):** Recover from damaged workspace settings with ATC Radar for air traffic and Marine Radar for Sea. Report a missing ship update without changing views. Keep the last valid preferences after incomplete responses.

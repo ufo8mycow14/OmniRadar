@@ -71,7 +71,7 @@ const FrwMap=(()=>{
     new ResizeObserver(resize).observe(el('airspace-map'));
   }
   function applyView(mode,save){
-    viewMode=['marine','map3d'].includes(mode)?mode:'atc';
+    viewMode=['atc','marine','map3d'].includes(mode)?mode:(traffic==='sea'?'marine':'atc');
     flatRadar=viewMode!=='map3d';
     if(traffic!=='sea')airView=viewMode;
     el('airspace-map').setAttribute('data-view',viewMode);

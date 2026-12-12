@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.3.4 · Kieran O'Rourke
+Version 2.3.5 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -304,6 +304,8 @@ Open Station journal (Ctrl+Shift+J) for a paused reading of Station pulse and up
 ATC Radar is the default dark geographic view. Choose Map 3D for a tilted map with aircraft silhouettes and lines down to their reported coordinates. The vertical scale is illustrative: 400 ft per pixel, capped at 108 pixels, with no lift for ground, unknown or non-positive altitudes. It does not show terrain clearance. Switch back without losing centre, zoom or selection. Each interface remembers an explicit choice locally when storage is available.
 
 Choose Sea to open Marine Radar automatically. The three map buttons change the display, not the traffic filter. To show aircraft and ships together, choose Air + sea and then Marine Radar. Leaving Sea restores your earlier air display. The desktop View menu and Find a tool offer the same three views.
+
+On the desktop, use Up and Down in the Traffic list to move between Air, Air + sea and Sea. The Ships panel opens without taking focus. With the map focused, press Tab to reach the selected view. Use Left and Right to switch views, then Tab to move to Zoom in. In the browser, Tab to the view you want and press Space.
 
 Marine Radar is a north-up map overlay, not a radar sensor. Rings show approximate nautical miles from the map centre, not your own ship. Pan to change the reference, centre on the antenna to use its position, or zoom to change range. Use the ship list for receiver-relative distance and bearing. The dial is illustrative, especially at high latitudes or wide zooms.
 

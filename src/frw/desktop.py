@@ -1030,10 +1030,11 @@ class OmniRadarWindow(QMainWindow):
         if visible:
             self._refresh_acars_feed()
 
-    def _show_marine(self, panel: QDockWidget) -> None:
+    def _show_marine(self, panel: QDockWidget, *, focus: bool = True) -> None:
         panel.show()
         panel.raise_()
-        panel.widget().setFocus()
+        if focus:
+            panel.widget().setFocus()
 
     def _marine_visibility(self, visible: bool) -> None:
         if visible:
@@ -1044,7 +1045,7 @@ class OmniRadarWindow(QMainWindow):
         self.map.set_shipping(mode, self._marine_feed.get('tracks', []))
         self._sync_weather()
         if mode != 'air' and self.isVisible():
-            self._show_marine(self.ships_dock)
+            self._show_marine(self.ships_dock, focus=False)
         self._refresh_marine()
 
     def _select_ship(self, identity: str) -> None:

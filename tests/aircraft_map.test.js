@@ -122,7 +122,8 @@ const context = {
   String,
   Path2D: class { constructor(path) { this.path = path; } },
 };
-vm.runInNewContext(fs.readFileSync('src/frw/web/map.js', 'utf8'), context);
+const mapScript = fs.readFileSync('src/frw/web/map.js', 'utf8');
+vm.runInNewContext(mapScript, context);
 const frwMap = vm.runInNewContext('FrwMap', context);
 const selections = [];
 frwMap.init(identity => selections.push(identity));
@@ -341,4 +342,16 @@ assert.match(app, /#f8fafc/, 'radar labels stay readable on the dark background'
 context.Path2D = undefined;
 assert.equal(frwMap.drawRadarSymbol(radarContext, known, 4, 8, false), false,
   'the range radar requests its generic marker if the path API cannot create a symbol');
+for (const [savedSea, expected] of [['damaged', 'marine'], [null, 'marine'], ['atc', 'atc'], ['map3d', 'map3d']]) {
+  storage.set('omniradar-sea-view', savedSea);
+  storage.set('frw-airspace-view', 'map3d');
+  const restored = vm.runInNewContext(mapScript + '\nFrwMap', {...context});
+  restored.init(() => {});
+  restored.setShipping('sea', []);
+  assert.equal(ids.get('airspace-map').getAttribute('data-view'), expected);
+  restored.setShipping('both', []);
+  assert.equal(ids.get('airspace-map').getAttribute('data-view'), 'map3d');
+  restored.setShipping('sea', []);
+  assert.equal(ids.get('view-marine').getAttribute('aria-pressed'), 'true');
+}
 console.log('aircraft map key and marker tests passed');

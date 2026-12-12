@@ -716,6 +716,42 @@ class DesktopIntegrationTests(unittest.TestCase):
         window._restore_ui_state()
         self.assertTrue(window._map3d_action.isChecked())
 
+    def test_keyboard_traffic_filter_keeps_focus_while_opening_ships(self):
+        window = self.window
+        window.resize(1440, 880)
+        self.app.processEvents()
+        window._map3d_action.trigger()
+        window.traffic.setFocus()
+        for key, traffic, view in ((Qt.Key.Key_Down, 'both', 'map3d'),
+                                   (Qt.Key.Key_Down, 'sea', 'marine'),
+                                   (Qt.Key.Key_Up, 'both', 'map3d'),
+                                   (Qt.Key.Key_Up, 'air', 'map3d')):
+            QTest.keyClick(window.focusWidget(), key)
+            self.app.processEvents()
+            self.assertEqual(window.traffic.currentData(), traffic)
+            self.assertEqual(window.map.canvas.view_mode, view)
+            self.assertIs(window.focusWidget(), window.traffic)
+            self.assertTrue(window.ships_dock.isVisible())
+        window._show_marine(window.ships_dock)
+        self.assertIs(window.focusWidget(), window.ships)
+
+    def test_radar_keyboard_entry_tracks_the_selected_view_in_both_directions(self):
+        window = self.window
+        panel = window.map
+        for action, selected in ((window._marine_action, panel.marine_button),
+                                 (window._map3d_action, panel.map_button),
+                                 (window._atc_action, panel.radar_button)):
+            action.trigger()
+            panel.canvas.setFocus()
+            QTest.keyClick(panel.canvas, Qt.Key.Key_Tab)
+            self.assertIs(window.focusWidget(), selected)
+            self.assertTrue(selected.isChecked())
+            QTest.keyClick(selected, Qt.Key.Key_Tab)
+            self.assertIs(window.focusWidget(), panel.zoom_in)
+            QTest.keyClick(panel.zoom_in, Qt.Key.Key_Backtab)
+            self.assertIs(window.focusWidget(), selected)
+            self.assertEqual(window.traffic.currentData(), 'air')
+
     def test_marine_radar_view_menu_and_sea_filter_restore_separately(self):
         window = self.window
         window._map3d_action.trigger()
