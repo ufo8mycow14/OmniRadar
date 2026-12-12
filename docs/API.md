@@ -1,4 +1,4 @@
-# OmniRadar local API · 2.4.1
+# OmniRadar local API · 2.5.0
 
 The native UI calls `Controller.execute` directly. The optional headless server exposes the same operations on `127.0.0.1`. This is a local application interface, not a public tracking service. Use the port and bearer token for the running session only. Never put a token in a query string, diagnostic log or shared file. Do not forward the listener to another host. A token can control radios, reveal private data and shut down the process.
 
@@ -57,7 +57,7 @@ Each path below is relative to the session origin. `{icao}` is a six-character h
 | POST | `/api/marine/alerts` | Submit the current revision and changed watch settings. |
 | POST | `/api/marine/alerts/acknowledge` | Mark session alerts read through the displayed event ID. |
 | GET | `/api/marine/settings` | Destinations, partner notes, key presence, revision, counters and request state. |
-| POST | `/api/marine/settings` | Patch sharing and AISHub preferences while stopped. |
+| POST | `/api/marine/settings` | Patch UDP destinations, aprs.fi HTTPS sharing or contributor API preferences while stopped. |
 | POST | `/api/marine/refresh` | Start a manual position request with `{}` or a station check with `{"station_id":"42"}`. |
 | GET | `/api/flarm` | Current FLARM settings and state. |
 | GET | `/api/flarm/devices` | Compatible FLARM device choices. |
@@ -128,6 +128,10 @@ Each local MMSI has one track. `position_source`, `position_channel` and `positi
 Local messages may include `summary`, `weather`, `tide`, `sensors`, `closure` or `areas`. `weather.lower_bounds` lists readings at the encoded upper limit; `visibility_exceeded` marks a lower bound on visibility. The `fields` object retains decoder-level values, including unavailable codes. An imported position with `identity_source` names the fields supplied by local AIS. Use `position_received_at` for the fix, not `identity_received_at`.
 
 Read the current settings and send back the observed `revision` when editing. A patch such as `{"automatic":false,"interval_seconds":300,"max_age_minutes":3,"imo":"1234567","voyage":true}` keeps other settings. Omit `api_key` to retain it or set it to an empty string with automatic requests disabled to clear it. Position requests need a saved key and `bounds` (north,south,west,east), `mmsi` or `imo`. Each list accepts up to 20 comma-separated identifiers: nine digits for MMSI, seven for IMO. `max_age_minutes` is an integer from 1 to 10 (default 10), checked at import and display. Automatic spacing is 60–86,400 seconds. Old profiles default to an empty IMO filter and ten minutes.
+
+The independent, partial `aprs` object configures **outgoing** aprs.fi HTTPS uploads. Old profiles default to `enabled: false`, `voyage: false` and `interval_seconds: 60`. Before enabling, supply an enabled serial AIS profile ID as `source`, a public `station` name (1–24 ASCII letters, digits, `_` or `-`, starting with a letter or digit), and the write-only AIS upload `password` (1–128 ASCII letters, digits, `_` or `-`). No URL or login credentials. `interval_seconds` is an integer from 60 to 300. `voyage` adds Type 5 reports. Both switches are booleans. The aprs.fi UDP destination must not be enabled at the same time.
+
+Example after saving an AIS password: `{"revision":2,"aprs":{"source":"12345678","station":"PORT-1","enabled":true,"interval_seconds":120,"voyage":false}}`. Replace the revision and source with the local values. Omit `password` to retain it; use `{"aprs":{"enabled":false,"password":""}}` to stop HTTPS and remove the stored secret. A save does not start any sender. Read `GET /api/marine/settings` to see `aprs.has_password`, `running`, `status` and session report counts: `pending`, `replaced`, `dropped`, `posted` (HTTP 2xx only) and `failed`. Do not echo read-only fields in a patch. Refreshing these counters never contacts aprs.fi. `/api/marine/refresh` remains for incoming contributor APIs only.
 
 `POST /api/marine/refresh` accepts `{}` (AISHub positions), `{"provider":"AISHub"}`, `{"provider":"AIS-catcher"}` or a sole `station_id` string of 1–10 decimal digits without a leading zero. A station check uses the saved key without vessel filters. It returns a summary through `message`, not the station ID, contributor or location. Both AISHub operations share a persisted 60-second minimum wait. HTTP 200 acknowledges dispatch, not provider success. Poll `GET /api/marine/settings` for `request_pending`, `message`, `retry_seconds` and `blocked`; do not repeat the POST. Invalid, busy or unconfigured requests return 400, and practice or playback returns 409. Failure preserves unexpired positions; an empty full listing clears only the selected provider. An empty incremental update retains unexpired positions.
 

@@ -528,6 +528,7 @@ class OmniRadarWindow(QMainWindow):
             self.pages.pages['features']=self.feature_preferences
             self.pages.tabs.addTab(self.feature_preferences,'Display && storage')
         self.settings_window = SettingsWindow(self.pages, self)
+        self.settings_window.finished.connect(self.pages.marine.discard_aprs_draft)
         self.pages.notice.connect(lambda text, error: self.settings_window.feedback.setText(text))
         if self.feature_model:
             self.feature_model.notice.connect(lambda text, error: self.settings_window.feedback.setText(text))

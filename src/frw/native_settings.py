@@ -37,7 +37,7 @@ class SettingsWindow(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(contents, 1)
         footer = QHBoxLayout()
-        self.feedback = note('Save changes on each page. Closing Settings keeps unsaved edits in this session.')
+        self.feedback = note('Save changes on each page. Closing Settings discards unsaved aprs.fi HTTPS edits.')
         footer.addWidget(self.feedback, 1)
         close = QPushButton('Close')
         close.clicked.connect(self.close)

@@ -173,10 +173,45 @@ const OmniConsole = (() => {
     return select;
   }
 
+  function aprsSettings(field) {
+    const password = field('aprs-password'), clear = field('aprs-clear'), send = field('aprs-enabled');
+    const source = field('aprs-source'), station = field('aprs-station');
+    const voyage = field('aprs-voyage'), interval = field('aprs-interval');
+    clear.onchange = () => {
+      password.disabled = send.disabled = clear.checked;
+      if (clear.checked) { password.value = ''; send.checked = false; }
+    };
+    function status(config = {}) {
+      const state = config.running ? 'Running' : 'Not running';
+      field('aprs-status').textContent = `${state} · Pending ${config.pending || 0} · Posted ${config.posted || 0} · Failed ${config.failed || 0} · Dropped ${config.dropped || 0}. ${config.status || ''} HTTP success does not confirm acceptance.`;
+    }
+    function reset(config = {}) {
+      clear.checked = false; clear.onchange();
+      password.value = '';
+      password.placeholder = config.has_password ? 'Saved · leave blank to keep' : 'No password saved';
+      source.value = config.source || '';
+      if (source.selectedIndex < 0) source.value = '';
+      station.value = config.station || '';
+      interval.value = config.interval_seconds ?? 60;
+      send.checked = Boolean(config.enabled);
+      voyage.checked = Boolean(config.voyage);
+      status(config);
+    }
+    function changes() {
+      const patch = {enabled:!clear.checked && send.checked, station:station.value.trim(), source:source.value,
+        interval_seconds:Number(interval.value), voyage:voyage.checked};
+      if (clear.checked || password.value) patch.password = clear.checked ? '' : password.value;
+      return patch;
+    }
+    return {reset, status, changes};
+  }
+
   function connections(api, map, navigate) {
     const field = key => byId('marine-' + key);
+    const aprs = aprsSettings(field);
     const drafts = new Map();
     let saved, current = '', busy = false;
+    byId('station-settings').addEventListener('close', () => aprs.reset(saved?.aprs));
     const draft = () => ({host:field('host').value.trim(), enabled:field('enabled').checked,
       source:field('source').value, port:Number(field('port').value)});
     function partner(name) {
@@ -190,7 +225,9 @@ const OmniConsole = (() => {
       field('save').textContent = `Save ${name}`;
       byId('aishub-fields').hidden = name !== 'AISHub';
       byId('catcher-fields').hidden = name !== 'AIS-catcher';
-      field('request').hidden = !['AISHub','AIS-catcher'].includes(name);
+      byId('aprs-fields').hidden = name !== 'aprs.fi';
+      field('request').hidden = !['AISHub','AIS-catcher','aprs.fi'].includes(name);
+      field('request').textContent = name === 'aprs.fi' ? 'Refresh status' : 'Get positions';
       enable(!busy && !saved.blocked);
       const counts = saved.counts[name] || {};
       field('partner-note').textContent = `${saved.partners[name]} Sent ${counts.sent || 0} · failed ${counts.failed || 0} · dropped ${counts.dropped || 0}. UDP delivery is not confirmed.`;
@@ -204,11 +241,12 @@ const OmniConsole = (() => {
       field('save').disabled = byId('partner-fields').disabled = !enabled;
       byId('aishub-fields').disabled = !enabled || current !== 'AISHub';
       byId('catcher-fields').disabled = !enabled || current !== 'AIS-catcher';
+      byId('aprs-fields').disabled = !enabled || current !== 'aprs.fi';
       byId('partner-tabs').inert = !enabled;
       field('reload').disabled = busy;
       field('check-station').disabled = !enabled || !saved?.has_key;
       const config = current === 'AIS-catcher' ? saved?.catcher : saved;
-      field('request').disabled = !enabled || !config?.has_key || !(config.bounds || config.mmsi || config.imo);
+      field('request').disabled = !enabled || (current !== 'aprs.fi' && (!config?.has_key || !(config.bounds || config.mmsi || config.imo)));
     }
     async function load(operation, mode) {
       if (busy) return;
@@ -217,6 +255,11 @@ const OmniConsole = (() => {
       try {
         let result = await operation();
         field('feedback').textContent = result.message + (result.balanced ? ' · Automatic balancing on' : '');
+        if (mode === 'status') {
+          aprs.status(result.aprs);
+          if (result.blocked) saved.blocked = true;
+          return;
+        }
         if (mode === 'request') {
           for (let poll = 0; result.request_pending && poll < 30; poll++) {
             await new Promise(resolve => setTimeout(resolve, 500));
@@ -235,6 +278,7 @@ const OmniConsole = (() => {
         } else {
           drafts.delete(current); showPartner(current);
         }
+        if (mode === 'load' || current === 'aprs.fi') aprs.reset(saved.aprs);
         if (mode === 'load' || current === 'AIS-catcher') {
           const config = saved.catcher || {};
           field('catcher-key').value = '';
@@ -264,7 +308,8 @@ const OmniConsole = (() => {
     }
     field('area').onclick = () => { field('bounds').value = map.bounds(); };
     field('catcher-area').onclick = () => { field('catcher-bounds').value = map.bounds(); };
-    field('request').onclick = () => load(() => api('marine/refresh', current === 'AIS-catcher' ? {provider:current} : {}), 'request');
+    field('request').onclick = () => current === 'aprs.fi' ? load(() => api('marine/settings'), 'status') :
+      load(() => api('marine/refresh', current === 'AIS-catcher' ? {provider:current} : {}), 'request');
     field('check-station').onclick = () => {
       const station = field('station-id').value.trim();
       if (!station) {
@@ -293,14 +338,19 @@ const OmniConsole = (() => {
           interval_seconds:Number(field('catcher-interval').value), automatic:!remove && field('catcher-auto').checked,
           voyage:field('catcher-voyage').checked};
         if (remove || field('catcher-key').value) patch.catcher.api_key = remove ? '' : field('catcher-key').value;
+      } else if (current === 'aprs.fi') {
+        patch.aprs = aprs.changes();
       }
       load(() => api('marine/settings', patch));
     };
     field('reload').onclick = () => {
+      aprs.reset(saved?.aprs);
       load(async () => {
         const [value, feed] = await Promise.all([api('marine/settings'), api('marine')]);
-        const profiles = feed.profiles.filter(row => row.enabled && row.source === 'serial');
-        field('source').replaceChildren(...profiles.map(row => new Option(row.name, row.id)));
+        const profiles = feed.profiles.filter(row => row.enabled && row.source === 'serial' && (row.protocol ?? 'ais') === 'ais');
+        const options = () => profiles.map(row => new Option(row.name, row.id));
+        field('source').replaceChildren(...options());
+        field('aprs-source').replaceChildren(new Option('Select a local AIS receiver', ''), ...options());
         return value;
       }, 'load');
     };

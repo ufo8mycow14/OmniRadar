@@ -172,6 +172,7 @@ async function checkMarineDrafts() {
   const nodes = new Map();
   const makeNode = id => ({
     id, children: [], value: '', checked: false,
+    addEventListener(name, callback) { this['on' + name] = callback; },
     setAttribute(name, value) { this[name] = value; },
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
@@ -185,28 +186,37 @@ async function checkMarineDrafts() {
   const controls = {
     byId, document: {createElement: makeNode, querySelector: byId},
     MutationObserver: class { observe() {} },
+    Option: class { constructor(text, value) { this.text = text; this.value = value; } },
   };
   const start = workspace.indexOf('function tabs(');
   const end = workspace.indexOf('let loadAlerts', start);
   assert.ok(start >= 0 && end > start);
   vm.runInNewContext(workspace.slice(start, end), controls);
-  const stored = {partners: {AISHub: 'First', 'AIS-catcher':'Community', VesselFinder: 'Second'}, destinations: {}, counts: {}, revision: 0};
+  const stored = {partners: {AISHub: 'First', 'AIS-catcher':'Community', 'aprs.fi':'HTTPS', VesselFinder: 'Second'}, destinations: {}, counts: {}, revision: 0};
   const refreshes = [];
   const writes = [];
   const choose = controls.connections(async (route, changes) => {
-    if (route === 'marine') return {profiles: []};
+    if (route === 'marine') return {profiles: [
+      {source:'serial', protocol:'ais', name:'Marina', id:'12345678', enabled:true},
+      {source:'serial', protocol:'adsb', name:'Aircraft', id:'23456789', enabled:true},
+      {source:'tcp', protocol:'ais', name:'Network', id:'34567890', enabled:true}
+    ]};
     if (route === 'marine/refresh') { refreshes.push(changes.provider); return stored; }
     assert.equal(route, 'marine/settings');
     if (changes) {
       writes.push(changes);
       stored.destinations = changes.destinations;
       if (changes.catcher) stored.catcher = {...changes.catcher, has_key:true, api_key:undefined};
+      if (changes.aprs) {
+        const {password, ...options} = changes.aprs;
+        stored.aprs = {...options, has_password:password === undefined ? stored.aprs.has_password : Boolean(password)};
+      }
     }
     return stored;
   }, {}, () => {});
   choose(5);
   await new Promise(resolve => setImmediate(resolve));
-  const [hub, community, other] = byId('partner-tabs').children;
+  const [hub, community, aprs, other] = byId('partner-tabs').children;
   const host = byId('marine-host'), enabled = byId('marine-enabled');
   host.value = 'first.example.test';
   enabled.checked = true;
@@ -256,6 +266,40 @@ async function checkMarineDrafts() {
   assert.equal(byId('marine-key').value,'hub-draft');
   assert.equal(byId('marine-request').disabled,true);
   assert.equal(byId('catcher-fields').disabled,true);
+  const upload = key => byId('marine-aprs-' + key);
+  const save = async () => {
+    byId('marine-form').onsubmit({preventDefault() {}});
+    await new Promise(resolve => setImmediate(resolve));
+    return writes.at(-1);
+  };
+  aprs.click();
+  assert.equal(byId('aprs-fields').disabled,false);
+  assert.deepEqual(upload('source').children.map(option => option.value),['','12345678']);
+  assert.equal(upload('enabled').checked,false);
+  assert.equal(upload('voyage').checked,false);
+  upload('source').value='12345678';
+  upload('enabled').checked=true;
+  upload('station').value='PORT-1';
+  upload('password').value='fixture-only';
+  other.click();
+  assert.equal(byId('aprs-fields').disabled,true);
+  assert.equal((await save()).aprs,undefined);
+  aprs.click();
+  const submitted = await save();
+  assert.equal(submitted.aprs.password,'fixture-only');
+  assert.equal(submitted.aprs.interval_seconds,60);
+  assert.equal(upload('password').value,'');
+  assert.equal((await save()).aprs.password,undefined);
+  upload('password').value='discard';
+  byId('station-settings').onclose();
+  assert.equal(upload('password').value,'');
+  assert.equal(upload('enabled').checked,true);
+  upload('clear').checked=true;
+  upload('clear').onchange();
+  const removed=await save();
+  assert.equal(removed.aprs.password,'');
+  assert.equal(removed.aprs.enabled,false);
+  assert.equal(byId('marine-key').value,'hub-draft');
 }
 
 (async () => {

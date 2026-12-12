@@ -66,7 +66,7 @@ html:has(#station-settings[open]) { overflow: hidden; }
 .shell .station-form fieldset p { margin: 0; }
 @media (min-width: 760px) {
   .shell .station-form fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
-  .shell .station-form fieldset :is(p, button[type=submit], label:has([name=mmsi]), label:has(#marine-source)) { grid-column: 1 / -1; }
+  .shell .station-form fieldset :is(p, button[type=submit], label:has([name=mmsi]), label:has(#marine-source, #marine-aprs-source)) { grid-column: 1 / -1; }
   .shell .station-form :is(#marine-area,#marine-catcher-area) { margin-bottom: 10px; }
 }
 .shell :is(#watch-events,#ship-notification) { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }

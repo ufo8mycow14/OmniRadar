@@ -22,7 +22,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
-from . import ais_community
+from . import ais_community, aprs_ais
 from .api_data_providers import _NoRedirectHandler
 from .ais_messages import BEACONS, NAVIGATION, turn_rate
 from .config import ConfigError, protect
@@ -38,7 +38,7 @@ PARTNERS = {
     'ShipXplorer': 'Choose NMEA over UDP during coverage registration.',
     'PocketMariner / Boat Beacon': 'Confirm the UDP destination or request a dedicated station port. A web view is not API access.',
     'FleetMon': 'Legacy service. Confirm current arrangements with Kpler.',
-    'aprs.fi': 'The published AIS upload requires an account, not raw UDP. Leave disabled unless assigned a compatible UDP relay.',
+    aprs_ais.NAME: 'Use your aprs.fi AIS upload password for JSON AIS over HTTPS. Only use UDP if assigned a separate relay.',
     'Shiptracker.live': 'No verified self-service receiver contract.',
     'CruiseMapper': 'No verified self-service receiver contract.',
     'VesselsValue': 'Commercial data service. No verified self-service receiver contract.',
@@ -47,7 +47,8 @@ PARTNERS = {
 }
 DEFAULTS: dict[str, Any] = {'destinations': {}, 'bounds': '', 'mmsi': '', 'imo': '', 'max_age_minutes': 10,
                             'interval_seconds': 300,
-                            'automatic': False, 'voyage': True, 'api_key': '', 'catcher': ais_community.DEFAULTS}
+                            'automatic': False, 'voyage': True, 'api_key': '', 'catcher': ais_community.DEFAULTS,
+                            'aprs': aprs_ais.DEFAULTS}
 MAX_RESPONSE = 4 * 1024 * 1024
 MAX_TRACKS = 2000
 
@@ -69,6 +70,7 @@ def _validated(settings: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(settings, dict) or set(settings) != set(DEFAULTS):
         raise ConfigError('Unknown marine setting.')
     ais_community.validate(settings['catcher'])
+    aprs_ais.validate(settings['aprs'])
     if any(type(settings[key]) is not bool for key in ('automatic', 'voyage')):
         raise ConfigError('Select a valid marine request mode.')
     interval = settings['interval_seconds']
@@ -102,6 +104,8 @@ def _validated(settings: dict[str, Any]) -> dict[str, Any]:
         if endpoint in endpoints:
             raise ConfigError('Use a partner destination only once.')
         endpoints.add(endpoint)
+    if settings['aprs']['enabled'] and targets.get(aprs_ais.NAME, {}).get('enabled'):
+        raise ConfigError('Choose either aprs.fi HTTPS or an assigned UDP relay, not both.')
     return settings
 
 
@@ -222,7 +226,7 @@ def fetch_aishub(settings: dict[str, Any], now: float) -> list[dict[str, Any]]:
     age = settings.get('max_age_minutes', 10)
     params = {'format': '1', 'interval': str(age)}
     if settings['bounds']:
-        params.update(zip(('latmax', 'latmin', 'lonmin', 'lonmax'), settings['bounds'].split(',')))
+        params.update(zip(('latmax', 'latmin', 'lonmin', 'lonmax'), settings['bounds'].split(','), strict=True))
     for field in ('mmsi', 'imo'):
         if settings.get(field):
             params[field] = settings[field]
@@ -268,12 +272,15 @@ def _with_local_identity(position: dict[str, Any], local: dict[str, Any]) -> dic
 
 class MarineExchange:
     def __init__(self, directory: Path, *, clock: Callable[[], float] = time.time,
+                 live_allowed: Callable[[], bool] = lambda: True,
                  sender: Callable[[str, int, tuple[str, ...]], None] = _send,
                  fetch: Callable[[dict[str, Any], float], list[dict[str, Any]]] = fetch_aishub) -> None:
         self._clock, self._sender, self._fetch = clock, sender, fetch
         self._lock = threading.RLock()
         self._path = directory / ('marine.dpapi' if os.name == 'nt' else 'marine.private')
         self._settings = deepcopy(DEFAULTS)
+        self._live_allowed = live_allowed
+        self._aprs: aprs_ais.Uploader | None = None
         self._counters: dict[str, dict[str, int]] = {}
         self._queue: queue.Queue[tuple[str, tuple[str, ...]]] = queue.Queue(maxsize=256)
         self._stop = threading.Event()
@@ -307,7 +314,8 @@ class MarineExchange:
                 community_last = data.get('catcher_last')
                 if community_last is not None:
                     community_last = _saved_time(community_last)
-                self._settings = _validated({'imo': '', 'max_age_minutes': 10, 'catcher': ais_community.DEFAULTS.copy(), **saved})
+                self._settings = _validated({'imo': '', 'max_age_minutes': 10, 'catcher': ais_community.DEFAULTS.copy(),
+                                             'aprs': aprs_ais.DEFAULTS.copy(), **saved})
                 self._community_retry = community_retry
                 self._community_last = community_last
                 self._retry = retry
@@ -336,6 +344,11 @@ class MarineExchange:
         with self._lock:
             result = deepcopy(self._settings)
             result['has_key'] = bool(result.pop('api_key'))
+            aprs = result['aprs']
+            aprs.update(has_password=bool(aprs.pop('password')), running=False, pending=0,
+                        posted=0, failed=0, dropped=0, replaced=0, status='Stopped.')
+            if self._aprs:
+                aprs.update(self._aprs.snapshot())
             community = result['catcher']
             community.update(has_key=bool(community.pop('api_key')), more=self._paging,
                              retry_seconds=max(0, math.ceil(self._community_retry - self._clock())))
@@ -355,14 +368,19 @@ class MarineExchange:
             revision = patch.pop('revision', self._revision)
             if type(revision) is not int or revision != self._revision:
                 raise ConfigError('Shipping settings changed. Reopen connections and try again.')
-            if self._worker or self._reader and self._reader.is_alive():
+            if self._worker or (self._aprs and self._aprs.running) or (self._reader and self._reader.is_alive()):
                 raise ConfigError('Stop marine sharing and wait for any API request to finish before saving.')
             if 'catcher' in patch:
                 if not isinstance(patch['catcher'], dict):
                     raise ConfigError('AIS-catcher settings must be an object.')
                 patch['catcher'] = {**self._settings['catcher'], **patch['catcher']}
+            if 'aprs' in patch:
+                if not isinstance(patch['aprs'], dict):
+                    raise ConfigError('aprs.fi settings must be an object.')
+                patch['aprs'] = {**self._settings['aprs'], **patch['aprs']}
             settings = _validated(deepcopy({**self._settings, **patch}))
-            if any(entry['enabled'] and entry['source'] not in sources for entry in settings['destinations'].values()):
+            outputs = [*settings['destinations'].values(), settings['aprs']]
+            if any(entry['enabled'] and entry['source'] not in sources for entry in outputs):
                 raise ConfigError('Enable a local serial AIS profile before enabling a partner feed.')
             self._save(settings)
             if any(settings[key] != self._settings[key] for key in ('api_key', 'mmsi', 'bounds', 'imo', 'voyage', 'max_age_minutes')):
@@ -373,6 +391,7 @@ class MarineExchange:
                 self._cursor = ''
                 self._paging = False
             self._settings = settings
+            self._aprs = None
             self._revision += 1
             self._counters.clear()
             self._message = 'Saved. No provider response yet.'
@@ -380,16 +399,24 @@ class MarineExchange:
 
     def start(self) -> None:
         with self._lock:
-            if self._closed or self._worker or not any(item['enabled'] for item in self._settings['destinations'].values()):
+            if self._closed or self._blocked or self._worker or (self._aprs and self._aprs.running) or not self._live_allowed():
                 return
             self._stop.clear()
+            if self._settings['aprs']['enabled']:
+                self._aprs = aprs_ais.Uploader(self._settings['aprs'], self._clock, self._live_allowed)
+                self._aprs.start()
+            if not any(item['enabled'] for item in self._settings['destinations'].values()):
+                return
             self._worker = threading.Thread(target=self._run, daemon=True, name='marine-upload')
             self._worker.start()
 
     def stop(self) -> None:
         with self._lock:
             worker = self._worker
+            aprs = self._aprs
             self._stop.set()
+        if aprs:
+            aprs.stop()
         if worker:
             worker.join(3)
             if worker.is_alive():
@@ -405,6 +432,7 @@ class MarineExchange:
             self._community_rows.clear()
             self._cursor = ''
             reader = self._reader
+        self.stop()
         if reader and reader.is_alive():
             reader.join(13)
             if reader.is_alive():
@@ -419,14 +447,17 @@ class MarineExchange:
         if not sentences or not all(item.startswith('!AIVDM,') for item in sentences):
             return
         with self._lock:
-            if not self._worker or self._stop.is_set():
+            if self._closed or self._stop.is_set() or not self._live_allowed():
                 return
+            aprs = self._aprs
             for name, target in self._settings['destinations'].items():
-                if target['enabled'] and target['source'] == source:
+                if self._worker and target['enabled'] and target['source'] == source:
                     try:
                         self._queue.put_nowait((name, sentences))
                     except queue.Full:
                         self._count(name, 'dropped')
+        if aprs:
+            aprs.submit(source, sentences)
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -437,6 +468,9 @@ class MarineExchange:
             target = self._settings['destinations'][name]
             if self._stop.is_set():
                 break
+            if not self._live_allowed():
+                self._count(name, 'dropped')
+                continue
             try:
                 self._sender(target['host'], target['port'], sentences)
             except (OSError, ValueError, IndexError):
@@ -510,14 +544,20 @@ class MarineExchange:
         self._community_rows = {identity: row for identity, row in self._community_rows.items()
                                 if 0 <= now - row['position_received_at'] <= page.expire}
 
+    def _block_transfers(self, reason: str) -> None:
+        with self._lock:
+            self._blocked = True
+            self._message = reason + ' Marine transfers paused.'
+            self._stop.set()
+            if self._aprs:
+                self._aprs.cancel()
+
     def _read(self, provider: str, station_id: str | None) -> None:
         delay = 0
         try:
             self._save(self._settings)
         except (OSError, ValueError):
-            with self._lock:
-                self._message = 'Could not reserve a request. Marine requests paused.'
-                self._blocked = True
+            self._block_transfers('Could not reserve a request.')
             return
         with self._lock:
             if self._closed:
@@ -537,7 +577,7 @@ class MarineExchange:
                     message += ' Hourly allowance used.'
             else:
                 latest: dict[str, dict[str, Any]] = {}
-                hub = {key: value for key, value in self._settings.items() if key not in ('catcher', 'destinations')}
+                hub = {key: value for key, value in self._settings.items() if key not in ('catcher', 'destinations', 'aprs')}
                 for row in self._fetch(hub, self._clock()):
                     previous = latest.get(row['mmsi'])
                     if previous is None or row['position_received_at'] > previous['position_received_at']:
@@ -577,9 +617,7 @@ class MarineExchange:
             try:
                 self._save(self._settings)
             except (OSError, ValueError):
-                with self._lock:
-                    self._blocked = True
-                    self._message = 'Could not save the provider cooldown. Requests paused.'
+                self._block_transfers('Could not save the provider cooldown.')
 
     def overlay(self, local: dict[str, Any]) -> dict[str, Any]:
         with self._lock:

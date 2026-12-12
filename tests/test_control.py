@@ -122,6 +122,58 @@ class ControllerTests(unittest.TestCase):
                 server.shutdown()
                 worker.join(3)
 
+    def test_marine_https_settings_are_write_only_and_never_start_a_sender(self):
+        service = self.receiver.airframes_service()
+        self.addCleanup(service.marine.close)
+        profile = dict(id='12345678', name='Test AIS', source='serial', protocol='ais', serial_port='COM7', enabled=True)
+        service.configure({'profiles': [profile]})
+        with ControlServer(('127.0.0.1', 0), self.receiver, ROOT/'src/frw/web') as server, \
+                patch('http.client.HTTPSConnection') as external, ExitStack() as stack:
+            worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .05}, daemon=True)
+            worker.start()
+            stack.callback(worker.join, 3)
+            stack.callback(server.shutdown)
+
+            def settings(payload=None, *, code=200, authenticated=True):
+                client = HTTPConnection(*server.server_address, timeout=3)
+                headers = {'Content-Type': 'application/json'}
+                if authenticated:
+                    headers['Authorization'] = 'Bearer ' + server.token
+                try:
+                    body = None if payload is None else json.dumps(payload)
+                    client.request('GET' if payload is None else 'POST', '/api/marine/settings', body, headers)
+                    with client.getresponse() as response:
+                        self.assertEqual(response.status, code)
+                        self.assertEqual(response.getheader('Cache-Control'), 'no-store')
+                        self.assertEqual(response.getheader('Referrer-Policy'), 'no-referrer')
+                        raw = response.read().decode()
+                        self.assertNotIn('fixture-only', raw)
+                        self.assertNotIn('"password"', raw)
+                        self.assertNotIn(server.token, raw)
+                        return json.loads(raw)
+                finally:
+                    client.close()
+
+            config = dict(password='fixture-only', station='TEST-12', source='12345678', enabled=True)
+            settings({'aprs': config}, authenticated=False, code=401)
+            original = settings()
+            self.assertFalse(original['aprs']['has_password'])
+            settings({'aprs': dict(config, password='https://fixture-only.example')}, code=400)
+            saved = settings({'aprs': config, 'revision': original['revision']})
+            self.assertTrue(saved['aprs']['has_password'])
+            self.assertFalse(saved['aprs']['running'])
+            self.assertFalse(saved['aprs']['voyage'])
+            self.assertEqual(settings()['aprs'], saved['aprs'])
+            settings({'aprs': {'enabled': False}, 'revision': original['revision']}, code=400)
+            self.assertTrue(settings({'aprs': {'interval_seconds': 120}})['aprs']['has_password'])
+            for mode in ('practice', 'iq-file'):
+                self.settings.value['receiver'] = mode
+                settings({'aprs': config}, code=409)
+            self.settings.value['receiver'] = 'usb'
+            removed = settings({'aprs': {'password': '', 'enabled': False}})['aprs']
+            self.assertFalse(removed['has_password'] or removed['enabled'])
+            external.assert_not_called()
+
     def test_browser_status_groups_equal_observations_without_changing_other_readers(self):
         fields = {f'measurement_{index}': 12.25 for index in range(20)}
         sources = dict.fromkeys(fields, 'SBS/BaseStation input')

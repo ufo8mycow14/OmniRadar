@@ -29,7 +29,7 @@ Open **Settings → Data sharing → Marine** for individual partner tabs. On Wi
 
 For local reception choose **Air + sea** or **Sea**, then **Shipping → AIS sources**. Configure a serial AIS profile, usually 38,400 baud. A physical USB serial device and driver are required. Optional GGA/RMC fixes and own-vessel VDO stay local. Radio reception does not require a contributor account.
 
-**Shipping → Sharing** provides named slots for partner-assigned public UDP destinations. Only enable one after the partner confirms that it accepts your station and this transport. These slots send received AIVDM sentences, including their payloads, unencrypted. The fourteen tabs are not signed-in service integrations. They do not implement proprietary authentication, TLS uploads or automatic enrolment. Leave any unconfirmed destination off. A partner may disclose your position or coverage publicly.
+**Settings → Data sharing → Marine** has fourteen partner tabs. A tab does not register your station or confirm support. Only enable a partner-assigned public UDP destination after the partner confirms it accepts this transport. UDP sends received AIVDM sentences, including safety messages, unencrypted. The aprs.fi tab also offers a separate HTTPS sender. Leave any unconfirmed destination off. A partner may disclose your position or coverage publicly.
 
 Before changing the serial port, disabling the source or deleting it, stop the sources and disable every destination assigned to that source. Save, make the change, then check the new assignment before opting back in. This prevents a replacement receiver from silently inheriting an upload agreement.
 
@@ -43,9 +43,17 @@ Before changing the serial port, disabling the source or deleting it, stop the s
 | [ShipXplorer](https://www.shipxplorer.com/addcoverage) | Confirm NMEA over UDP and the assigned endpoint in the coverage process. |
 | [PocketMariner / Boat Beacon](https://pocketmariner.com/ais-ship-tracking/cover-your-area/set-up-and-ais-shore-station/) | Confirm the UDP destination or request a dedicated station port. A station web view is not a contributor API contract. |
 | FleetMon | Confirm current service and station arrangements before using a historical destination. |
-| [aprs.fi](https://aprs.fi/page/ais_feeding) | Its published submission instructions require an account and an upload URL, not raw NMEA over UDP. Leave the slot off unless explicitly assigned a compatible UDP relay. Its [lookup API](https://aprs.fi/page/api) is separate. |
+| [aprs.fi](https://aprs.fi/page/ais_feeding) | Confirm your account supports JSON AIS submission over HTTPS. Follow the [AIS upload steps](#aprsfi-ais-uploads). The [lookup API](https://aprs.fi/page/api) is separate and not used. |
 | Shiptracker.live, CruiseMapper, VesselsValue | No verified self-service receiver or contributor API contract here. Keep disabled pending confirmation. |
 | Spire Maritime, Kpler | Ask the current partner network about station provisioning. Do not assume a commercial feed is included. |
+
+### aprs.fi AIS uploads
+
+1. Check the [station instructions](https://aprs.fi/page/ais_feeding) and confirm permission to publish local reception. This sender follows the [GNUAIS JSON AIS format](https://github.com/rubund/gnuais/blob/master/src/out_json.c). It uses only HTTPS on `aprs.fi`, not HTTP, ShipPlotter, a custom URL or an account login. If the assigned submission method differs, leave it off. Compatibility has been tested with synthetic reports, not a live partner account.
+2. Stop radio sources. Open **Settings → Data sharing → Marine → aprs.fi**. Select one enabled serial AIS receiver, a public station name and a posting interval of 60–300 seconds. Enter only the **AIS upload password**. Leave it blank to retain a saved password. Do not paste the submission URL. The password is part of the HTTPS request path, so keep it out of screenshots, logs and support requests.
+3. **Send by HTTPS** publishes the station name, reception time, MMSI, position and available motion or navigation status from Types 1, 2, 3 and 18. **Also share vessel identity and voyage** permits Type 5 information including name, call sign, IMO number, ship type, destination and draught. Both options start off. GPS, own-vessel reports, raw NMEA, safety messages, network inputs and imported positions are excluded. Do not enable a separate aprs.fi UDP relay at the same time.
+4. Save the partner and restart radio sources. **Refresh status** reads local counters only. Posted means HTTP success, not acceptance or station credit. Confirm reception with the partner. Failed batches are discarded. Redirects and most client errors pause sharing until restart. Rate limits delay new batches for an hour; other temporary failures wait five minutes.
+5. To withdraw, stop radio sources, clear **Send by HTTPS** and save. **Remove saved password** also disables HTTPS when saved. It does not revoke the password at the provider. Closing Settings discards unsaved HTTPS edits.
 
 ### Automatic marine requests
 

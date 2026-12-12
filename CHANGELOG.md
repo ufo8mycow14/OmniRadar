@@ -1,5 +1,11 @@
 # Changes
 
+## 2.5.0 — Optional aprs.fi AIS sharing · 13 December 2026
+
+- **feat(marine):** Add a separate HTTPS sender for aprs.fi to the desktop and browser. Choose one enabled serial receiver and a 60–300 second interval. Position sharing and additional Type 5 voyage details are off by default. The sender does not request vessel data.
+- **fix(privacy):** Keep the AIS upload password out of settings responses and other provider requests. Discard unsaved HTTPS edits when Settings closes. Prevent simultaneous use of an aprs.fi relay and HTTPS. Stop queued marine transfers if provider cooldown storage fails.
+- **test(sharing):** Exercise the multipart JSON AIS format, source and profile restrictions, local HTTP controls, opt-out and failure handling with synthetic inputs. No live aprs.fi station or delivery is verified.
+
 ## 2.4.1 — Read marine reports and display speed limits correctly · 13 December 2026
 
 - **fix(ais):** Respect the address padding in single- and multi-slot binary messages. Keep the radio state separate from application data. Reject conflicting fragments and keep retransmissions from extending the assembly timeout.

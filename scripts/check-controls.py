@@ -12,6 +12,7 @@ sys.path[:0] = [str(ROOT / name) for name in ('tests', 'src', 'work/desktoplibs'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 CONTROLS = {
     'A01 Access control': (
+        'control.marine_https_settings_are_write_only_and_never_start_a_sender',
         'control.private_loopback_responses_and_safe_serialisation_failure',
         'control.native_settings_errors_and_live_mutation_guard'),
     'A02 Configuration': (
@@ -37,10 +38,12 @@ CONTROLS = {
         'updates.verified_download_reuses_cache_and_rejects_truncation_and_tampering',
         'planefinder.settings_write_failure_restores_the_previous_code'),
     'A09 Logging and alerts': (
+        'aprs_ais.http_errors_no_secret_no_redirect_and_failed_reports_not_retried',
         'control.diagnostics_exclude_flarm_tracks_and_tuner_identity',
         'features.webhook_format_disable_redirects_and_redact_failure',
         'planefinder.network_failure_is_redacted_and_retries_with_backoff'),
     'A10 Exceptional conditions': (
+        'aprs_ais.reservation_failure_stops_outgoing_batches_and_hides_aprs_from_fetch',
         'reception_quality.capture_rotation_disk_failure_and_disabled',
         'responsewatch_feed.provider_failure_and_serialisation_do_not_expose_private_data',
         'control.private_loopback_responses_and_safe_serialisation_failure'),

@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.4.1 · Kieran O'Rourke
+Version 2.5.0 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -279,9 +279,15 @@ Pause a list to keep reading while the map updates. Unpause to locate a current 
 
 ### Use a partner connection
 
-Sharing is off by default. Get an agreement, host and UDP port from the partner first. Stop radio sources, open Settings → Data sharing → Marine, select the partner tab, choose an enabled serial AIS source and enter that partner's assigned details. Enable only the intended partner, save, then restart sources. This sends unencrypted AIVDM, including safety messages. A sent count is not proof of delivery. Before changing a port or removing a source, disable and save every partner using it. Airframes sharing is a separate setting.
+Sharing is off by default. Stop radio sources, open Settings → Data sharing → Marine and choose the partner tab. For UDP, first obtain an agreement, host and port. Choose an enabled serial AIS source, enter the assigned details and enable only the intended destination. Save, then restart sources. UDP sends unencrypted AIVDM, including safety messages. A sent count is not proof of delivery. Before changing a port or removing a source, disable and save every partner using it. Airframes sharing is a separate setting.
 
 Use Left and Right to switch partner tabs. In the browser, Home and End reach the first and last partner. Switching tabs keeps edits in that window; Save applies only to the selected partner. Discard edits reloads all saved destinations. A named tab is not proof that the site accepts raw UDP.
+
+For aprs.fi, confirm permission to publish your reception and support for JSON AIS over HTTPS first. Select an enabled serial AIS receiver, a public station name and an interval of 60–300 seconds. Enter only the AIS upload password, not a login, API key or URL. Leave it blank to retain a saved password. Closing Settings discards unsaved HTTPS edits.
+
+Send by HTTPS shares your station name, reception time, MMSI, position and available motion or navigation status (Types 1, 2, 3 and 18). Type 5 vessel identity and voyage details are optional. HTTPS does not share GPS, own-vessel reports, raw NMEA, safety messages or imported positions. Do not enable both HTTPS and an aprs.fi UDP relay. Save, then restart sources.
+
+Refresh status reads local counters. Posted means an HTTP success, not confirmed acceptance. Check station credit with aprs.fi. To stop, stop radio sources, turn off HTTPS and save. Remove saved password disables HTTPS on save without revoking the password at aprs.fi.
 
 Eligible AISHub contributors can save a key and choose a small area, nine-digit MMSIs or seven-digit IMO numbers. Enter up to 20 numbers per list separated by commas. Choose a maximum position age of 1–10 minutes. Save, then choose Get positions or enable automatic requests. The refresh interval is separate from the age limit.
 

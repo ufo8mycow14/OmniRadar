@@ -253,6 +253,27 @@ class NativeFeatureTests(unittest.TestCase):
         self.assertIsNone(window.api_data_dialog)
         self.assertTrue(window.settings_window.isVisible())
 
+    def test_closing_settings_discards_unsaved_aprs_upload_but_keeps_other_tabs(self):
+        window = self.window
+        window.show_page('aprs.fi')
+        marine = window.pages.marine
+        self.wait(lambda: marine.current == 'aprs.fi')
+        window.settings_window.resize(730, 525)
+        self.app.processEvents()
+        self.assertTrue(marine.aprs.isVisible())
+        self.assertLessEqual(window.settings_window.height(), 525)
+        self.assertTrue(marine.save.isVisible())
+        marine.aprs.password.setText('fixture-only')
+        marine.aprs.station.setText('TEST-12')
+        marine.aprs.enabled.setChecked(True)
+        window.show_page('VesselFinder')
+        marine.host.setText('sample.example.org')
+        window.settings_window.reject()
+        self.assertFalse(marine.aprs.password.text())
+        self.assertFalse(marine.aprs.station.text())
+        self.assertFalse(marine.aprs.enabled.isChecked())
+        self.assertEqual(marine.host.text(), 'sample.example.org')
+
     def test_provider_tabs_and_ship_alerts_are_in_settings_not_the_workspace(self):
         window = self.window
         pages = window.pages

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, Q
 from shiboken6 import isValid
 
 from .ais_community import NAME as COMMUNITY
+from .aprs_ais import NAME as APRS
 
 
 ResultHandler = Callable[[dict[str, Any] | None, str | None], None]
@@ -91,6 +92,73 @@ class _CommunitySettings(QWidget):
         return fields
 
 
+class _AprsSettings(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        form = QFormLayout(self)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.addRow(_label('aprs.fi · JSON AIS over HTTPS'))
+        form.addRow(_label('Share your station name, vessel MMSIs, positions and motion with aprs.fi for public display. No safety text, GPS or own-vessel reports. Choose HTTPS or an assigned UDP relay, not both.'))
+        self.status = _label()
+        form.addRow(self.status)
+        self.source = QComboBox()
+        self.source.setPlaceholderText('Select a local AIS receiver')
+        self.station = QLineEdit()
+        self.station.setPlaceholderText('Letters, digits, - or _')
+        self.station.setMaxLength(24)
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password.setMaxLength(128)
+        self.clear_password = QCheckBox('Remove saved password and stop HTTPS')
+        self.interval = QSpinBox()
+        self.interval.setRange(60, 300)
+        self.voyage = QCheckBox('Also share vessel identity and voyage (Type 5)')
+        self.enabled = QCheckBox('Send by HTTPS when radio sources run')
+        form.addRow('Serial AIS receiver', self.source)
+        form.addRow('Public station name', self.station)
+        form.addRow('Posting interval (seconds)', self.interval)
+        form.addRow(_label('Use only the AIS upload password from aprs.fi, not your login or a URL. Closing Settings discards unsaved HTTPS edits.'))
+        form.addRow('AIS upload password', self.password)
+        form.addRow(self.clear_password)
+        form.addRow(self.voyage)
+        form.addRow(self.enabled)
+        self.clear_password.toggled.connect(self._remove)
+
+    def _remove(self, remove: bool) -> None:
+        self.password.setDisabled(remove)
+        self.enabled.setDisabled(remove)
+        if remove:
+            self.password.clear()
+            self.enabled.setChecked(False)
+
+    def show_status(self, settings: dict[str, Any]) -> None:
+        state = 'Running' if settings.get('running') else 'Not running'
+        self.status.setText(f"{state} · Pending {settings.get('pending', 0)} · Posted {settings.get('posted', 0)} · "
+                            f"Failed {settings.get('failed', 0)} · Dropped {settings.get('dropped', 0)}. "
+                            f"{settings.get('status', '')} HTTP success does not confirm acceptance.")
+
+    def load(self, settings: dict[str, Any]) -> None:
+        self.password.clear()
+        self.password.setPlaceholderText('Saved · leave blank to keep' if settings.get('has_password') else 'No password saved')
+        self.clear_password.setChecked(False)
+        self.station.setText(settings.get('station', ''))
+        self.source.setCurrentIndex(self.source.findData(settings.get('source', '')))
+        self.interval.setValue(settings.get('interval_seconds', 60))
+        self.voyage.setChecked(settings.get('voyage', False))
+        self.enabled.setChecked(settings.get('enabled', False))
+        self.show_status(settings)
+
+    def changes(self) -> dict[str, Any]:
+        remove = self.clear_password.isChecked()
+        fields: dict[str, Any] = dict(enabled=not remove and self.enabled.isChecked(), source=self.source.currentData() or '',
+                                      station=self.station.text().strip(), interval_seconds=self.interval.value(),
+                                      voyage=self.voyage.isChecked())
+        if remove or self.password.text():
+            fields['password'] = '' if remove else self.password.text()
+        return fields
+
+
 class MarineSettings(QWidget):
     def __init__(self, invoke: Dispatcher, bounds: Callable[[], Iterable[float]] | None,
                  profiles: list[dict[str, Any]] | None, parent: QWidget) -> None:
@@ -120,18 +188,22 @@ class MarineSettings(QWidget):
         layout.addWidget(scroll)
         form = QFormLayout(self.body)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        form.addRow(_label('Send local AIS to a partner'))
-        form.addRow(_label('Use only a UDP destination assigned to you. Enabling sends received AIVDM reports, including safety text, without encryption when radio sources run. GPS and own-vessel reports stay local. Save each partner separately.'))
+        form.addRow(_label('Stop radio sources before editing. Save each partner separately.'))
         self.partner = QComboBox()
         self.note = _label()
         self.source = QComboBox()
+        self.aprs = _AprsSettings()
         self._sources(profiles or [])
         self.host = QLineEdit()
         self.port = QSpinBox()
         self.port.setRange(0, 65535)
         self.port.setSpecialValueText('Not assigned')
-        self.enable = QCheckBox('Send to this assigned destination')
+        self.enable = QCheckBox('Send to this assigned UDP destination')
         form.addRow('Jump to partner', self.partner)
+        form.addRow(self.aprs)
+        self.aprs.hide()
+        form.addRow(_label('Assigned UDP relay · unencrypted'))
+        form.addRow(_label('Use only a destination assigned to you. UDP sends local AIVDM reports, including safety text, when radio sources run. GPS and own-vessel reports stay local.'))
         form.addRow(self.note)
         form.addRow('Serial AIS source', self.source)
         form.addRow('Host', self.host)
@@ -215,15 +287,21 @@ class MarineSettings(QWidget):
 
     def _sources(self, profiles: list[dict[str, Any]]) -> None:
         self.source.clear()
+        self.aprs.source.clear()
         for profile in profiles:
-            if profile['source'] == 'serial' and profile['enabled']:
+            if profile['source'] == 'serial' and profile['enabled'] and profile.get('protocol', 'ais') == 'ais':
                 self.source.addItem(profile['name'], profile['id'])
+                self.aprs.source.addItem(profile['name'], profile['id'])
+
+    def discard_aprs_draft(self) -> None:
+        self.aprs.load(self.saved.get('aprs', {}))
 
     def _load(self) -> None:
         self.started = True
         self._enable(False)
         self.reload.setEnabled(False)
         self.status.setText('Reading AIS sources…')
+        self.discard_aprs_draft()
 
         def received(feed: dict[str, Any] | None, error: str | None) -> None:
             if not isValid(self):
@@ -263,7 +341,8 @@ class MarineSettings(QWidget):
         self.current = name
         self.hub.setVisible(name == 'AISHub')
         self.community.setVisible(name == COMMUNITY)
-        self.request.setVisible(name in ('AISHub', COMMUNITY))
+        self.aprs.setVisible(name == APRS)
+        self.request.setVisible(name in ('AISHub', COMMUNITY, APRS))
         self._request_state(not self.saved.get('blocked', True))
         self.save.setText('Save partner')
         self.save.setAccessibleName('Save ' + name)
@@ -291,6 +370,8 @@ class MarineSettings(QWidget):
                 patch['api_key'] = '' if self.clear_key.isChecked() else self.key.text()
         elif name == COMMUNITY:
             patch['catcher'] = self.community.changes()
+        elif name == APRS:
+            patch['aprs'] = self.aprs.changes()
         self._call('/api/marine/settings', patch)
 
     def _enable(self, enabled: bool) -> None:
@@ -301,13 +382,21 @@ class MarineSettings(QWidget):
         self.check_station.setEnabled(enabled and bool(self.saved.get('has_key')))
 
     def _request_state(self, enabled: bool) -> None:
+        self.request.setText('Refresh status' if self.current == APRS else 'Get positions')
+        if self.current == APRS:
+            self.request.setToolTip('Read the local uploader counters without contacting aprs.fi')
+            self.request.setEnabled(enabled)
+            return
         settings = self.saved.get('catcher', {}) if self.current == COMMUNITY else self.saved
         self.request.setToolTip(f'Request positions using the saved {self.current} filters')
         self.request.setEnabled(enabled and bool(settings.get('has_key')) and
                                 any(settings.get(key) for key in ('bounds', 'mmsi', 'imo')))
 
     def _positions(self) -> None:
-        self._call('/api/marine/refresh', {'provider': COMMUNITY} if self.current == COMMUNITY else {})
+        if self.current == APRS:
+            self._call('/api/marine/settings', None, status_only=True)
+        else:
+            self._call('/api/marine/refresh', {'provider': COMMUNITY} if self.current == COMMUNITY else {})
 
     def _station(self) -> None:
         identity = self.station_id.text().strip()
@@ -317,10 +406,11 @@ class MarineSettings(QWidget):
             return
         self._call('/api/marine/refresh', {'station_id': identity})
 
-    def _call(self, path: str, data: dict[str, Any] | None) -> None:
+    def _call(self, path: str, data: dict[str, Any] | None, *, status_only: bool = False) -> None:
         self._enable(False)
         self.reload.setEnabled(False)
         self.refreshing = path == '/api/marine/refresh'
+        self.status_only = status_only
         self.polls_remaining = 30
         self.invoke(path, data, self._result)
 
@@ -341,8 +431,10 @@ class MarineSettings(QWidget):
             self._enable(bool(self.saved) and not self.saved['blocked'])
             return
         self.status.setText(value['message'] + (' · Automatic balancing on' if value.get('balanced') else ''))
-        if self.refreshing:
-            if value.get('request_pending'):
+        if self.refreshing or self.status_only:
+            if self.status_only:
+                self.aprs.show_status(value.get('aprs', {}))
+            elif value.get('request_pending'):
                 self.status.setText('The provider is still working. Check the Ships panel for the result.')
             if value['blocked']:
                 self.saved['blocked'] = True
@@ -362,6 +454,8 @@ class MarineSettings(QWidget):
             self.pending_partner = ''
         if initial or self.current == COMMUNITY:
             self.community.load(value.get('catcher', {}))
+        if initial or self.current == APRS:
+            self.discard_aprs_draft()
         if not initial and self.current != 'AISHub':
             return
         self.key.clear()

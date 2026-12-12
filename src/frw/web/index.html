@@ -270,14 +270,27 @@
 <section class="card station-form" id="marine-dialog" aria-labelledby="marine-title" hidden>
   <h2 id="marine-title">Shipping connections</h2>
   <div class="site-tabs" id="partner-tabs" role="tablist" aria-label="Marine providers"></div>
-  <p>Stop radio sources before editing. Use only a partner-assigned UDP endpoint. Sending is unencrypted and includes local AIVDM safety text. GPS, own-vessel reports and API results stay local.</p>
+  <p>Stop radio sources before editing. Save each partner separately. GPS, own-vessel reports and API results stay local.</p>
   <div id="marine-options"><form id="marine-form" autocomplete="off">
-    <fieldset id="partner-fields"><legend>Send local AIS</legend>
+    <fieldset id="aprs-fields" hidden disabled><legend>aprs.fi · JSON AIS over HTTPS</legend>
+      <p>Share your station name, vessel MMSIs, positions and motion with aprs.fi for public display. No safety text. Choose HTTPS or an assigned UDP relay, not both.</p>
+      <p id="marine-aprs-status" role="status"></p>
+      <label>Serial AIS receiver<select id="marine-aprs-source"></select></label>
+      <label>Public station name<input id="marine-aprs-station" maxlength="24" placeholder="Letters, digits, - or _"></label>
+      <label>Posting interval in seconds<input id="marine-aprs-interval" type="number" min="60" max="300" required></label>
+      <p id="aprs-password-note">Use only the AIS upload password from aprs.fi, not your login or a URL. Closing Settings discards unsaved HTTPS edits.</p>
+      <label>AIS upload password<input id="marine-aprs-password" type="password" autocomplete="new-password" aria-describedby="aprs-password-note" maxlength="128"></label>
+      <label><input type="checkbox" id="marine-aprs-clear"> Remove saved password and stop HTTPS</label>
+      <label><input type="checkbox" id="marine-aprs-voyage"> Also share vessel identity and voyage (Type 5)</label>
+      <label><input type="checkbox" id="marine-aprs-enabled"> Send by HTTPS when radio sources run</label>
+    </fieldset>
+    <fieldset id="partner-fields"><legend>Assigned UDP relay · unencrypted</legend>
+      <p>Use only a destination assigned to you. UDP sends local AIVDM reports, including safety text, when radio sources run.</p>
       <p id="marine-partner-note"></p>
       <label>Serial AIS source<select id="marine-source"></select></label>
       <label>Assigned host<input id="marine-host" maxlength="253"></label>
       <label>UDP port<input type="number" id="marine-port" min="1024" max="65535"></label>
-      <label><input type="checkbox" id="marine-enabled"> Send to this destination when sources run</label>
+      <label><input type="checkbox" id="marine-enabled"> Send to this assigned UDP destination</label>
     </fieldset>
     <fieldset id="aishub-fields"><legend>AISHub · receive only</legend>
       <p>For eligible contributors. Position requests send the saved area or vessel filters to AISHub. Enter up to 20 comma-separated numbers in each list.</p>

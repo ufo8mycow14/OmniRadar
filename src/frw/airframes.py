@@ -66,7 +66,7 @@ class AirframesService:
         self.lookup = AirframesLookup(self._key, enabled=self.lookup_enabled)
         self.catalog_client = AirframesCatalogClient()
         self.uploader = AirframesUpload()
-        self.marine = MarineExchange(Path(directory))
+        self.marine = MarineExchange(Path(directory), live_allowed=live_allowed)
         self.live_allowed = live_allowed
         self.station = station
         self.sources = RadioSources(directory, bundle=bundle, reserved_devices=reserved_devices,
@@ -99,7 +99,8 @@ class AirframesService:
             return self.marine.configure(changes, allowed)
 
     def _check_shared_sources(self, previous: object, proposed: object) -> None:
-        assigned = {target['source'] for target in self.marine.settings()['destinations'].values()
+        settings = self.marine.settings()
+        assigned = {target['source'] for target in (*settings['destinations'].values(), settings['aprs'])
                     if target['enabled']}
         if not assigned:
             return
