@@ -28,8 +28,11 @@ _MAX_FIXES = 8
 _FIX_FIELDS = frozenset((
     'latitude', 'longitude', 'position_accuracy', 'altitude_metres', 'course_over_ground_deg',
     'speed_over_ground_knots', 'heading_deg', 'rate_of_turn_deg_per_min', 'navigation_status',
-    'navigation_status_name',
+    'navigation_status_name', 'speed_lower_bound', 'position_delayed',
 ))
+_VOYAGE_FIELDS = frozenset(('destination', 'draught_metres', 'eta_utc'))
+_IDENTITY_FIELDS = _VOYAGE_FIELDS.union(('name', 'callsign', 'imo', 'vendor', 'ship_type', 'mothership_mmsi',
+                                        'to_bow', 'to_stern', 'to_port', 'to_starboard', 'aid_type'))
 _DETAIL_FIELDS = ('fields', 'raw_nmea', 'xng_details')
 _XNG_ALIASES = {
     'lat': 'latitude', 'lon': 'longitude', 'sog_kt': 'speed_over_ground_knots',
@@ -43,7 +46,7 @@ _XNG_RANGES = {
     'latitude': (-90, 90), 'longitude': (-180, 180), 'speed_over_ground_knots': (0, 102.2),
     'course_over_ground_deg': (0, 359.9), 'draught_metres': (0, 25.5),
 }
-_AssemblyKey = tuple[str, Hashable | None, str, str, str, str, int, bool]
+_AssemblyKey = tuple[str, Hashable | None, str, str, str, str, int, bool, tuple[str, int] | None]
 _Report = dict[str, Any]
 _SENTENCE = re.compile(
     r"^!(?P<talker>[A-Z0-9]{2})(?P<kind>VDM|VDO),"
@@ -64,6 +67,31 @@ class _Assembly:
 class _Vessel:
     latest: _Report = field(default_factory=dict)
     fixes: dict[str, _Report] = field(default_factory=dict)
+    identity_stamps: dict[str, float] = field(default_factory=dict)
+
+    def record_report(self, report: _Report) -> None:
+        latest = self.latest
+        now = report['received_at']
+        if now >= latest.get('last_seen', now):
+            latest.pop('xng_details', None)
+            latest.update((key, value) for key, value in report.items()
+                          if key not in _FIX_FIELDS and key not in _IDENTITY_FIELDS)
+            latest['last_seen'] = now
+        latest['first_seen'] = min(now, latest.get('first_seen', now))
+        latest['reports'] = latest.get('reports', 0) + 1
+        identity = _IDENTITY_FIELDS.intersection(report)
+        if report['message_type'] == 5:
+            identity = identity.union(_VOYAGE_FIELDS)
+        for key in identity:
+            if now < self.identity_stamps.get(key, now):
+                continue
+            self.identity_stamps[key] = now
+            if key in report:
+                latest[key] = report[key]
+            else:
+                latest.pop(key, None)
+        if identity:
+            latest['identity_received_at'] = max(now, latest.get('identity_received_at', now))
 
     def current_fix(self, now: float, active: set[str] | None = None) -> _Report:
         newest: _Report = {}
@@ -154,8 +182,8 @@ def _signed(bits: str, start: int, width: int) -> int:
 def _position(bits: str, report: _Report, *, lon_at: int, lat_at: int,
               sog_at: int | None, cog_at: int | None, heading_at: int | None,
               accuracy_at: int | None, coordinate_widths: tuple[int, int] = (28, 27), scale: int = 600_000,
-              sog_width: int = 10, sog_scale: float = 0.1, sog_unavailable: int = 1023,
-              cog_width: int = 12, cog_scale: float = 0.1, cog_unavailable: int = 3600,
+              sog_width: int = 10, sog_divisor: int = 10, sog_unavailable: int = 1023,
+              cog_width: int = 12, cog_divisor: int = 10, cog_unavailable: int = 3600,
               heading_width: int = 9) -> None:
     if accuracy_at is not None:
         report["position_accuracy"] = bool(_unsigned(bits, accuracy_at, 1))
@@ -168,11 +196,13 @@ def _position(bits: str, report: _Report, *, lon_at: int, lat_at: int,
     if sog_at is not None:
         speed = _unsigned(bits, sog_at, sog_width)
         if speed < sog_unavailable:
-            report["speed_over_ground_knots"] = speed * sog_scale
+            report["speed_over_ground_knots"] = speed / sog_divisor
+            if speed == sog_unavailable - 1:
+                report['speed_lower_bound'] = True
     if cog_at is not None:
         course = _unsigned(bits, cog_at, cog_width)
         if course < cog_unavailable:
-            report["course_over_ground_deg"] = course * cog_scale
+            report["course_over_ground_deg"] = course / cog_divisor
     if heading_at is not None:
         heading = _unsigned(bits, heading_at, heading_width)
         if heading < 360:
@@ -191,8 +221,9 @@ def _decode_payload(bits: str, originals: tuple[str, ...], received_at: float, s
         _position(bits, report, lon_at=57, lat_at=85, sog_at=46, cog_at=112, heading_at=124, accuracy_at=56)
     elif kind == 27:
         _position(bits, report, lon_at=44, lat_at=62, sog_at=79, cog_at=85, heading_at=None, accuracy_at=38,
-                  coordinate_widths=(18, 17), scale=600, sog_width=6, sog_scale=1.0, sog_unavailable=63,
-                  cog_width=9, cog_scale=1.0, cog_unavailable=360)
+                  coordinate_widths=(18, 17), scale=600, sog_width=6, sog_divisor=1, sog_unavailable=63,
+                  cog_width=9, cog_divisor=1, cog_unavailable=360)
+        report['position_delayed'] = bits[94] == '1'
     if kind in (1, 2, 3, 27):
         report['navigation_status'] = fields['status']
     if kind in (5, 19, 24):
@@ -243,6 +274,8 @@ def _add_decoder_details(report: _Report, details: dict[str, Any]) -> None:
     if 'latitude' not in overrides or 'longitude' not in overrides:
         overrides.pop('latitude', None)
         overrides.pop('longitude', None)
+    if 'speed_over_ground_knots' in overrides and overrides['speed_over_ground_knots'] != report.get('speed_over_ground_knots'):
+        report.pop('speed_lower_bound', None)
     report.update(overrides)
 
 
@@ -298,8 +331,8 @@ class AISReceiver:
         originals: tuple[str, ...] = (sentence,)
         if total > 1:
             key = (source_id, stream, match["talker"], match["kind"], match["channel"],
-                   match["sequence"], total, history_only)
-            if number == 1:
+                   match["sequence"], total, history_only, expected)
+            if number == 1 and key not in self._assemblies:
                 self._assemblies[key] = _Assembly(now, {}, 0)
             assembly = self._assemblies.get(key)
             if assembly is None:
@@ -417,15 +450,8 @@ class AISReceiver:
         if vessel is None:
             vessel = _Vessel()
             self._vessels[mmsi] = vessel
-        latest = vessel.latest
-        latest.pop('xng_details', None)
-        latest.update((key, value) for key, value in report.items() if key not in _FIX_FIELDS)
-        latest.setdefault('first_seen', now)
-        latest['last_seen'] = max(now, latest.get('last_seen', now))
-        latest['reports'] = latest.get('reports', 0) + 1
-        if any(key in report for key in ("name", "callsign", "ship_type", "destination")):
-            latest['identity_received_at'] = now
-        event = {**latest, **report}
+        vessel.record_report(report)
+        event = {**vessel.latest, **report} if now == vessel.latest['last_seen'] else report.copy()
         if report['message_type'] in POSITION_TYPES:
             vessel.record_position(report)
             if 'latitude' in report and 'longitude' in report:

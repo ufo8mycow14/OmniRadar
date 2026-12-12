@@ -222,6 +222,22 @@ class NativeMapTests(unittest.TestCase):
         canvas.grab()
         self.assertFalse(canvas._ship_markers)
 
+    def test_marine_speed_label_stays_inside_the_map_and_clear_of_nearby_tracks(self):
+        canvas = self.map.canvas
+        canvas.set_center(0, 0, 10)
+        self.map.set_shipping('sea', [dict(mmsi='123456789', latitude=0, longitude=0, position_current=True,
+                                            speed_over_ground_knots=62, speed_lower_bound=True),
+                                      dict(mmsi='234567891', latitude=0, longitude=.12, position_current=True)])
+        canvas.selected_ship = '123456789'
+        with patch.object(canvas, '_radar_label') as labels:
+            canvas.grab()
+        labels.assert_called_once()
+        _, _, box, lines, *_ = labels.call_args.args
+        self.assertIn('≥62.0 kt', lines[0])
+        self.assertTrue(canvas.rect().contains(box.toAlignedRect()))
+        for _, marker in canvas._ship_markers:
+            self.assertFalse(box.adjusted(-15, -15, 15, 15).contains(marker))
+
     def test_marine_ring_pitch_tracks_zoom_and_latitude(self):
         from frw.native_sea_radar import ring_scale
         for width, height, latitude, zoom in ((300, 260, 85, 18), (1140, 800, 0, 2), (740, 470, -35, 9)):
@@ -296,6 +312,27 @@ class NativeMapTests(unittest.TestCase):
             card.hide()
             self.map.refresh_overlays()
             self.assertFalse(self.map.canvas.scale_left)
+
+    def test_bottom_weather_card_moves_clear_of_selected_ship_when_room_permits(self):
+        from frw.native_weather import MarineWeatherCard
+        canvas = self.map.canvas
+        canvas.set_center(0, 0, 10)
+        self.map.set_shipping('sea', [dict(mmsi='123456789', latitude=0, longitude=0, position_current=True)])
+        card = MarineWeatherCard()
+        self.map.add_overlay(card, 'weather-bottom-right')
+        self.app.processEvents()
+        initial = card.geometry()
+        self.assertGreater(initial.left(), canvas.width() / 2)
+        canvas.selected_ship = '123456789'
+        with patch.object(canvas, '_screen', return_value=QPointF(initial.center())):
+            self.map.refresh_overlays()
+        self.assertEqual(card.geometry().bottom(), initial.bottom())
+        self.assertFalse(card.geometry().intersects(initial))
+        self.assertFalse(card.geometry().intersects(canvas._scale_rect(110).toAlignedRect()))
+        self.assertFalse(card.geometry().intersects(self.map.attribution.geometry()))
+        canvas.selected_ship = ''
+        self.map.refresh_overlays()
+        self.assertEqual(card.geometry(), initial)
 
     def test_radar_labels_use_reported_values_and_keep_preferences(self):
         from frw.display import radar_label_lines

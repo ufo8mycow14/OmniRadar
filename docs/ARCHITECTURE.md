@@ -10,11 +10,14 @@ flowchart LR
     receiver --> local[(Local history and statistics)]
     receiver --> send[Opt-in feeder and Plane Finder]
     ais[Serial NMEA] --> serial[Framing, checksum, fragment assembly]
-    serial --> parser[AIS message and vessel stores]
+    serial --> decoder[AIS fields and application framing]
+    decoder -->|Complete weather data| observations[Normalise WMO and met/hydro observations]
+    observations --> parser[AIS message and vessel stores]
+    decoder -->|Other reports or binary fallback| parser
     serial -->|Opt-in received VDM only| partners[Assigned UDP partners]
-    extra[Additional radio sources] --> parser
+    extra[Additional radio sources] --> decoder
     extra --> acars[Aircraft message store]
-    parser --> fixes[One fix per vessel and receiver]
+    parser --> fixes[One fix per vessel and receiver, including speed limits]
     fixes -->|Newest connected fix up to ten minutes old| ships[Shipping display merge]
     parser -->|Recent local VDM weather only| wx[Latest report in memory]
     wx -->|One hour maximum| ships

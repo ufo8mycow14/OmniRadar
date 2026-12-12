@@ -284,7 +284,7 @@ const FrwMap=(()=>{
       const bearing=validAngle(row.heading_deg)?row.heading_deg:course;
       const speed=row.speed_over_ground_knots;
       const scopeMode=viewMode==='marine';
-      const key=[title,bearing,course,chosen,viewMode,speed].join('|');
+      const key=[title,bearing,course,chosen,viewMode,speed,row.speed_lower_bound].join('|');
       let entry=marine.get(identity);
       if(entry?.key===key)continue;
       const content=document.createElement('div');
@@ -302,7 +302,7 @@ const FrwMap=(()=>{
       if(row.emergency||chosen){
         const label=document.createElement('strong');
         label.textContent=scopeMode?[row.emergency||row.data_source,row.name||row.callsign||identity,
-          Number.isFinite(speed)?`${speed.toFixed(1)} kt`:''].filter(Boolean).join(' · '):title;
+          Number.isFinite(speed)?`${row.speed_lower_bound?'≥':''}${speed.toFixed(1)} kt`:''].filter(Boolean).join(' · '):title;
         content.append(label);
       }
       const icon=trackIcon(content,'marine-icon');

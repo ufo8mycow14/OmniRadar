@@ -30,12 +30,27 @@ def vessel_name(row: dict[str, Any]) -> str:
     return f"{row.get('emergency', '')} {name}".strip()
 
 
+def display_value(row: dict[str, Any], key: str) -> str:
+    value = vessel_name(row) if key == 'vessel' else row.get(key)
+    if value is None:
+        return '—'
+    if isinstance(value, float):
+        value = round(value, 6 if key in ('latitude', 'longitude') else 2)
+    if key == 'speed_over_ground_knots' and row.get('speed_lower_bound'):
+        return f'≥{value}'
+    if key == 'draught_metres' and value == 25.5 and row.get('data_source') == 'AIS':
+        return f'≥{value}'
+    return str(value)
+
+
 def describe_tracks(feed: dict[str, Any], station: tuple[float | None, float | None], selected: str) -> None:
     profiles = {profile['id']: profile['name'] for profile in feed['profiles']}
     feed['columns'] = COLUMNS
     for row in feed['tracks']:
         row['vessel'] = vessel_name(row)
         row['position'] = 'Current' if row['position_current'] else 'No current fix'
+        if row.get('position_delayed'):
+            row['position'] = 'Reported delay >5 s'
         if row.get('position_time_estimated'):
             row['position'] = 'Last reported · fix time unknown'
         source = row.get('position_source', row.get('source_id'))
@@ -79,14 +94,14 @@ def detail_text(row: dict[str, Any], messages: list[dict[str, Any]]) -> str:
     )
     labels = dict(COLUMNS)
     lines: list[str] = []
-    shown = {'source_id', 'position_source', 'first_seen', 'last_seen', 'received_at', 'position_received_at',
+    shown = {'source_id', 'position_source', 'first_seen', 'last_seen', 'received_at', 'position_received_at', 'speed_lower_bound',
              'identity_received_at', 'position_current', 'position_time_estimated', 'position_channel', 'utc', 'latest_report'}
     for title, fields in groups:
         values = []
         for key in fields.split():
             if key in row:
                 shown.add(key)
-                values.append(f"{labels.get(key, key.replace('_', ' ').capitalize())}: {row[key]}")
+                values.append(f"{labels.get(key, key.replace('_', ' ').capitalize())}: {display_value(row, key)}")
         if values:
             lines.extend([title.upper(), *values, ''])
     extra = {key: value for key, value in row.items() if key not in shown}

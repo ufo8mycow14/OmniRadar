@@ -14,7 +14,22 @@ except ImportError as error:
     raise unittest.SkipTest('PySide6 is required for native shipping settings.') from error
 
 from frw.marine_exchange import MarineExchange
+from frw.native_marine import ShippingTable
 from frw.native_marine_settings import MarineSettings
+from frw.ship_panel import detail_text
+
+
+class MarineReadingsTests(unittest.TestCase):
+    def test_numeric_sort_fields_remain_numeric_when_speed_is_a_lower_bound(self):
+        table = ShippingTable(False)
+        row = dict(mmsi='123456789', speed_over_ground_knots=62.0, speed_lower_bound=True)
+        table.replace([row])
+        index = table.index(0, table.columns.index('Speed (kt)'))
+        self.assertEqual(table.data(index), '≥62.0')
+        self.assertIn('Speed (kt): ≥62.0', detail_text(row, []))
+        self.assertEqual(row['speed_over_ground_knots'], 62.0)
+        table.replace([dict(row, speed_lower_bound=False)])
+        self.assertEqual(table.data(index), '62.0')
 
 
 class MarineSettingsTests(unittest.TestCase):

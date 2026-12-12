@@ -1,4 +1,4 @@
-# OmniRadar local API · 2.4.0
+# OmniRadar local API · 2.4.1
 
 The native UI calls `Controller.execute` directly. The optional headless server exposes the same operations on `127.0.0.1`. This is a local application interface, not a public tracking service. Use the port and bearer token for the running session only. Never put a token in a query string, diagnostic log or shared file. Do not forward the listener to another host. A token can control radios, reveal private data and shut down the process.
 
@@ -96,6 +96,12 @@ For `/api/api-data/refresh`, `{"kind":"positions"}` uses balanced routing. `{"ki
 Attempt caps use UTC days and months. If the station clock moves behind a recorded attempt period, that provider pauses until the clock catches up. A damaged usage or routing file pauses requests; changing preferences does not repair or clear the file. Preserve the original records when recovering the station. No local allowance check guarantees an external bill.
 
 ## Shipping contract
+
+The `tracks` array retains numeric `speed_over_ground_knots` for sorting. When `speed_lower_bound` is true, that value is a minimum. Type 27 `position_delayed` records the sender's over-five-second latency flag. Neither field follows a vessel onto another receiver's fix. A below-threshold minimum does not clear an active speed watch. A subsequent exact speed below the threshold does.
+
+In `messages`, binary `binary_bits` is the application data length; `binary_hex` is left-aligned, zero-padded only to complete the final byte. Address padding, identifiers and Type 26 radio state (`fields.radio`) are not payload. `unaligned_tail` identifies compatibility decoding of a broadcast lacking the four spare bits. Incomplete recognised weather and notice payloads stay `Binary`. FI 26 `sensors` retains up to eight records in transmitted order. Individual sensor fields can contain reserved codes and are not all validated physical measurements.
+
+WMO ship observations (DAC 1, FI 21) separate `observation` (source position, UTC components and motion averaged over ten minutes) from `weather` (including knots, Celsius, metres, nautical miles and explicit code fields). Unavailable readings are omitted. A weather observation never creates a ship position. `lower_bounds` names any capped measurements in standard met/hydro reports. FI 32 windows can contain `speed_lower_bound`; unavailable closure time components and radii are omitted.
 
 `GET /api/marine` also returns `weather_card`. It is `null` until a recent, verified local AIS weather, tide or sensor report arrives. The latest qualifying summary replaces the previous one. It expires after 3,600 seconds of elapsed time, even if the station clock changes. Stopping or reconfiguring the sources clears it. Playback, practice, imported positions, GPS and own-vessel reports cannot populate the card.
 

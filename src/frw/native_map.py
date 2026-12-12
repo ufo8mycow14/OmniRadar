@@ -327,7 +327,7 @@ class _MapCanvas(QWidget):
 
     def _label_box(self, point: QPointF, width: float, height: float, occupied: CollisionIndex,
                    marker_bounds: CollisionIndex) -> tuple[QRectF, Bounds]:
-        """Prefer a nearby label position that leaves other planes and labels visible."""
+        """Prefer a nearby label position that leaves other tracks and labels visible."""
         px, py = point.x(), point.y()
         max_left = self.width() - width - 4.0
         usable_bottom = max(height + 8.0, self.height() - self.bottom_reserved - 8.0)
@@ -501,7 +501,6 @@ class _MapCanvas(QWidget):
             painter.setPen(QPen(QColor('white'), 2))
             painter.setBrush(QColor('#087768'))
             painter.drawEllipse(center, 6, 6)
-        self._draw_ships(painter)
         self._markers = []
         self._marker_radii = {}
         occupied = CollisionIndex(self.radar_obstacles if self.radar_view else ())
@@ -522,6 +521,7 @@ class _MapCanvas(QWidget):
             radius = 14 if self.radar_view else symbol_radius(symbol)
             marker_bounds.append((p.x() - radius, p.y() - radius, p.x() + radius, p.y() + radius))
             prepared.append((row, p, symbol, radius, role if role_spec else None))
+        self._draw_ships(painter, occupied, marker_bounds)
         painter.setFont(QFont('Consolas', 10, QFont.Weight.DemiBold) if self.radar_view else QFont('Segoe UI', 9))
         fm = painter.fontMetrics()
         line_height = fm.height()
@@ -634,12 +634,13 @@ class _MapCanvas(QWidget):
         self._ship_markers.clear()
         self._ship_cells.clear()
 
-    def _draw_ships(self, painter: QPainter) -> None:
+    def _draw_ships(self, painter: QPainter, occupied: CollisionIndex, marker_bounds: CollisionIndex) -> None:
         self.clear_ship_markers()
         if self.traffic_mode == 'air':
             return
         bounds = self.rect().adjusted(-22, -22, 22, 22)
         painter.save()
+        labels = []
         for ship in self.ships:
             point = self._screen(ship['latitude'], ship['longitude'])
             if not bounds.contains(point.toPoint()):
@@ -675,19 +676,22 @@ class _MapCanvas(QWidget):
                                                QPointF(-5, 9), QPointF(-6, -3)]))
             painter.restore()
             self._ship_markers.append((ship['mmsi'], point))
+            radius = 29 if self.sea_radar and course is not None else 15
+            marker_bounds.append((point.x() - radius, point.y() - radius, point.x() + radius, point.y() + radius))
             if selected or beacon:
                 text = f"{beacon or ship.get('data_source') or 'AIS'} · {ship.get('name') or ship['mmsi']}"
                 speed = ship.get('speed_over_ground_knots')
                 if self.sea_radar and _number(speed):
-                    text += f' · {speed:.1f} kt'
-                metrics = painter.fontMetrics()
-                text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, max(80, self.width() // 2 - 30))
-                width = metrics.horizontalAdvance(text) + 14
-                left = point.x() + 19 if point.x() + width + 19 <= self.width() else point.x() - width - 19
-                label = QRectF(left, point.y() - 13, width, 26)
-                painter.fillRect(label, QColor('#071c35'))
-                painter.setPen(QColor('#ffffff'))
-                painter.drawText(label, Qt.AlignmentFlag.AlignCenter, text)
+                    limit = '≥' if ship.get('speed_lower_bound') else ''
+                    text += f' · {limit}{speed:.1f} kt'
+                labels.append((point, text, '#ffadb6' if beacon else '#ffe089'))
+        metrics = painter.fontMetrics()
+        for point, text, colour in labels:
+            text = metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, max(80, self.width() // 2 - 30))
+            width = metrics.horizontalAdvance(text) + 12
+            label, rectangle = self._label_box(point, width, metrics.height() + 6, occupied, marker_bounds)
+            occupied.append(rectangle)
+            self._radar_label(painter, point, label, [text], colour, metrics.height(), True)
         painter.restore()
 
     def _draw_airport_paths(self, painter: QPainter) -> None:
@@ -1575,7 +1579,16 @@ class NativeMap(QWidget):
                 elif right > width - SCALE_RESERVE:
                     bottom -= 34
                 widget.fit_card(right - 10, bottom - top)
-                widget.move(right - widget.width(), bottom - widget.height())
+                left = right - widget.width()
+                if self.canvas.scale_left and self.canvas.selected_ship and left >= widget.width() + 42:
+                    selected = next((ship for ship in self.canvas.ships if ship['mmsi'] == self.canvas.selected_ship), None)
+                    if selected:
+                        target = self.canvas._screen(selected['latitude'], selected['longitude'])
+                        card = QRectF(left, bottom - widget.height(), widget.width(), widget.height())
+                        if card.adjusted(-30, -30, 30, 30).contains(target):
+                            left = 10
+                            self.canvas.scale_left = False
+                widget.move(left, bottom - widget.height())
                 self.canvas.radar_obstacles.append(_obstacle(widget, 4))
         scale_start = 0 if self.canvas.scale_left else width - SCALE_RESERVE
         self.canvas.radar_obstacles.append((scale_start, usable_height - footer, scale_start + SCALE_RESERVE, usable_height))

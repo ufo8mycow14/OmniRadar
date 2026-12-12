@@ -71,13 +71,15 @@ def _identity(row: dict[str, Any]) -> str:
 class _MessageCard(QFrame):
     """A reusable message card whose labels always render untrusted text plainly."""
 
+    aircraftSelected = Signal(str)
+
     def __init__(self, panel: AcarsFeedPanel) -> None:
         super().__init__(panel.cards_widget)
         self.setObjectName('acarsMessageCard')
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._panel = panel
+        self.aircraftSelected.connect(panel.aircraftSelected)
         self._row: dict[str, Any] | None = None
         self._identity = QLabel()
         self._identity.setObjectName('acarsMessageIdentity')
@@ -198,7 +200,7 @@ class _MessageCard(QFrame):
 
     def _inspect_aircraft(self) -> None:
         if self._icao:
-            self._panel.aircraftSelected.emit(self._icao)
+            self.aircraftSelected.emit(self._icao)
 
 
 class AcarsFeedPanel(QWidget):

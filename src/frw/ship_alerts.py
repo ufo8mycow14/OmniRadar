@@ -132,7 +132,11 @@ class ShipAlerts:
                     self._match(identity, 'Range', f'{vector[0]:.1f} NM from receiver' if vector[0] <= settings['radius_nm'] else '', now)
             speed = row.get('speed_over_ground_knots')
             if settings['speed_knots'] and speed is not None:
-                self._match(identity, 'Speed', f'{speed:g} kt over ground' if speed >= settings['speed_knots'] else '', now)
+                if speed >= settings['speed_knots']:
+                    limit = '≥' if row.get('speed_lower_bound') else ''
+                    self._match(identity, 'Speed', f'{limit}{speed:g} kt over ground', now)
+                elif not row.get('speed_lower_bound'):
+                    self._match(identity, 'Speed', '', now)
 
     def _match(self, identity: str, rule: str, detail: str, now: float, *, repeat: bool = False) -> None:
         key = (identity, rule)

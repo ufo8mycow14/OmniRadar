@@ -93,7 +93,122 @@ def _weather_frame(kind=8, *, unavailable=False):
     return _frame(kind, prefix + _bits(10, 1) + _bits(6, 31) + data + ('0' * 20 if kind == 26 else ''), channel='B')
 
 
+def _wmo_observation():
+    groups = (
+        ((1, 16, 15, 4, 6, 5, 3), (1, 31850, 5550, 12, 13, 17, 5)),
+        ((7, 5, 7, 11, 10, 4, 7), (24, 14, 26, 1132, 492, 6, 51)),
+        ((8, 7, 8, 8, 7, 10, 7, 9, 6, 9, 5, 5), (20, 22, 15, 26, 52, 487, 78, 209, 20, 62, 4, 5)),
+        ((4, 4, 6, 6, 6, 7, 5, 6, 6, 5, 6, 6), (6, 3, 5, 6, 7, 50, 8, 5, 17, 9, 6, 23)),
+        ((5, 6, 7, 3, 3, 5, 4, 5, 5, 4), (12, 4, 11, 2, 3, 4, 5, 6, 7, 8)),
+    )
+    return ''.join(_bits(width, value) for widths, values in groups for width, value in zip(widths, values, strict=True))
+
+
+def _application(function, data):
+    return _frame(8, '00' + _bits(10, 1) + _bits(6, function) + data)
+
+
 class AISReportTests(unittest.TestCase):
+    def test_single_and_multi_slot_binary_flags_alignment_and_radio_state(self):
+        for kind in (25, 26):
+            for addressed in (False, True):
+                for structured in (False, True):
+                    with self.subTest(kind=kind, addressed=addressed, structured=structured):
+                        flags = f'{int(addressed)}{int(structured)}'
+                        destination = _bits(30, 234567891) + '00' if addressed else ''
+                        identity = _bits(16, 0x8031) if structured else ''
+                        tail = '0000' + _bits(20, 0x98765) if kind == 26 else ''
+                        report, = AISReceiver().feed_nmea(_frame(kind, flags + destination + identity + '10111101' + tail))
+                        self.assertEqual(report.get('addressed_to'), '234567891' if addressed else None)
+                        self.assertEqual(report.get('dac'), 512 if structured else None)
+                        self.assertEqual(report.get('fi'), 49 if structured else None)
+                        self.assertEqual((report['binary_hex'], report['binary_bits']), ('bd', 8))
+                        self.assertEqual(report['fields'].get('app_id'), 0x8031 if structured else None)
+                        self.assertEqual(report['fields']['data'], 'bd')
+                        self.assertEqual(report['fields'].get('radio'), 0x98765 if kind == 26 else None)
+
+    def test_slot_boundaries_and_addressed_weather(self):
+        reader = AISReceiver()
+        for kind, body in ((25, '00' + '1' * 129), (25, '11' + '0' * 46),
+                           (26, '11' + '0' * 68), (26, '10' + '0' * 52)):
+            self.assertFalse(reader.feed_nmea(_frame(kind, body)))
+        header = '11' + _bits(30, 111222333) + '00' + _bits(10, 1) + _bits(6, 21)
+        report, = reader.feed_nmea(_frame(26, header + _wmo_observation() + '0' * 24))
+        self.assertEqual((report['addressed_to'], report['fi'], report['binary_bits']), ('111222333', 21, 304))
+        self.assertEqual(report['weather']['wave_metres'], 2.5)
+
+    def test_incomplete_applications_never_trigger_weather_or_notice_categories(self):
+        for function, size in ((11, 290), (21, 301), (31, 293), (26, 111), (26, 113),
+                               (22, 55), (22, 141), (13, 411), (32, 96)):
+            with self.subTest(function=function, size=size):
+                event, = AISReceiver().feed_nmea(_application(function, '0' * size))
+                self.assertEqual((event['category'], event['binary_bits']), ('Binary', size))
+                self.assertFalse({'weather', 'notice', 'summary', 'sensors'} & event.keys())
+
+    def test_wmo_ship_report_values_and_missing_codes(self):
+        data = _wmo_observation()
+        self.assertEqual(len(data), 304)
+        report, = AISReceiver().feed_nmea(_application(21, data))
+        self.assertEqual(report['category'], 'Weather')
+        self.assertNotIn('latitude', report)
+        self.assertEqual(report['observation'], dict(latitude=-34.5, longitude=138.5, month=12, day=13,
+                                                   hour=17, minute=50, course_deg=120, speed_mps=7, heading_deg=130))
+        for name, expected in {'wind_knots': 19.44, 'wind_deg': 255, 'gust_knots': 25.27, 'relative_wind_mps': 7.5,
+                               'pressure_hpa': 1013.2, 'pressure_change_hpa': -0.8, 'air_celsius': -1.45,
+                               'water_celsius': 15.75, 'humidity_percent': 78, 'visibility_nm': 2.82,
+                               'cloud_base_metres': 400, 'cloud_cover_percent': 60, 'wave_seconds': 8,
+                               'wave_metres': 2.5, 'swell_metres': 3, 'swell_2_deg': 230, 'swell_2_seconds': 12,
+                               'swell_2_metres': 2, 'ice_deposit_cm': 11, 'ice_edge_deg': 360}.items():
+            self.assertEqual(report['weather'][name], expected, name)
+        self.assertIn('Wind 19.44 kt', report['summary'])
+        missing, = AISReceiver().feed_nmea(_application(21, '1' * 304))
+        self.assertEqual((missing['weather'], missing['observation']), ({}, {}))
+        self.assertIn('no readings', missing['summary'])
+
+    def test_eight_sensor_reports_preserve_site_order_across_fragments(self):
+        data = ''.join('0010' + '0' * 16 + _bits(7, site) + _bits(7, site + 20) + '0' * 78 for site in range(8))
+        line = _application(26, data)
+        payload = line.split(',')[5]
+        reader = AISReceiver()
+        parts = [_sentence(payload[start:start + 53], total=3, number=index, sequence='7',
+                           fill=int(line[-4]) if index == 3 else 0) for index, start in enumerate((0, 53, 106), 1)]
+        for index in (0, 2, 2):
+            self.assertFalse(reader.feed_nmea(parts[index]))
+        report, = reader.feed_nmea(parts[1])
+        self.assertEqual(report['raw_nmea'], '\r\n'.join(parts))
+        self.assertEqual([(row['site'], row['wspeed']) for row in report['sensors']],
+                         [(site, site + 20) for site in range(8)])
+        self.assertIn('Site 7', report['summary'])
+
+    def test_weather_limits_differ_between_legacy_and_current_layouts(self):
+        data = '0' * 65 + _bits(7, 121) + _bits(7, 120) + '0' * 57 + _bits(8, 213)
+        legacy, = AISReceiver().feed_nmea(_application(11, data.ljust(296, '0')))
+        self.assertNotIn('wind_knots', legacy['weather'])
+        self.assertEqual(legacy['weather']['gust_knots'], 120)
+        self.assertEqual(legacy['weather']['visibility_nm'], 21.3)
+        current, = AISReceiver().feed_nmea(_weather_frame())
+        self.assertEqual(current['weather']['salinity_ppt'], 35.6)
+        self.assertEqual(current['weather']['precipitation'], 'Rain')
+        self.assertIs(current['weather']['ice'], False)
+        maximum = '0' * 66 + _bits(7, 126) + '0' * 210 + _bits(9, 501) + '01' + '0' * 10
+        limited, = AISReceiver().feed_nmea(_application(31, maximum))
+        self.assertIn('Wind ≥126 kt', limited['summary'])
+        self.assertIn('salinity_ppt', limited['weather']['lower_bounds'])
+        self.assertIs(limited['weather']['ice'], True)
+        tidal = '0' * 34 + _bits(10, 1) + _bits(6, 32) + '0' * 89 + _bits(8, 251)
+        event, = AISReceiver().feed_nmea(_frame(6, tidal))
+        self.assertIn('≥25.1 kt', event['summary'])
+
+    def test_unavailable_fairway_times_and_radius_are_not_displayed_as_values(self):
+        missing = _bits(5, 0) + _bits(4, 13) + _bits(5, 24) + _bits(6, 60)
+        known = _bits(5, 27) + _bits(4, 11) + _bits(5, 0) + _bits(6, 0)
+        closure = _sixbit('LOCK', 60) + _bits(10, 1001) + '01' + missing + known + '0000'
+        report, = AISReceiver().feed_nmea(_application(13, closure))
+        self.assertNotIn('radius', report)
+        self.assertNotIn('unit', report)
+        self.assertEqual(report['start_local'], {})
+        self.assertEqual(report['end_local'], dict(day=27, month=11, hour=0, minute=0))
+
     def test_wx_keeps_a_bounded_local_summary_separate_from_position_chatter(self):
         with tempfile.TemporaryDirectory() as directory, patch('frw.radio_sources.time.monotonic', return_value=100) as tick:
             owner = RadioSources(directory)
@@ -422,6 +537,34 @@ class AISReportTests(unittest.TestCase):
         self.assertEqual(rows[0]["callsign"], "WDA1234")
         self.assertEqual(receiver.snapshot(now=3)[0]["source_id"], "one")
 
+    def test_repeated_first_fragment_preserves_parts_without_extending_the_deadline(self):
+        payload = _type5().split(',')[5]
+        parts = [_sentence(payload[offset:offset + 25], total=3, number=index, sequence='1', fill=2 if index == 3 else 0)
+                 for index, offset in enumerate((0, 25, 50), 1)]
+        receiver = AISReceiver(fragment_ttl=4)
+        for stamp, index in enumerate((0, 2, 0)):
+            self.assertFalse(receiver.feed_nmea(parts[index], received_at=stamp))
+        report, = receiver.feed_nmea(parts[1], received_at=3)
+        self.assertEqual(report['raw_nmea'], '\r\n'.join(parts))
+        for stamp, index in ((10, 0), (13, 0), (14, 1), (15, 2)):
+            self.assertFalse(receiver.feed_nmea(parts[index], received_at=stamp))
+
+    def test_conflicting_first_parts_and_mismatched_decoder_headers_cannot_form_a_report(self):
+        payload = _type5().split(',')[5]
+        other = _type5(mmsi=111222333).split(',')[5]
+        first = _sentence(payload[:38], total=2, sequence='7')
+        conflict = _sentence(other[:38], total=2, sequence='7')
+        last = _sentence(payload[38:], total=2, number=2, sequence='7', fill=2)
+        receiver = AISReceiver()
+        for part in (first, conflict, last):
+            self.assertFalse(receiver.feed_nmea(part))
+        for identity, part in ((111222333, first), (366967102, last)):
+            envelope = dict(mode='ais', body=dict(type='ais', msg_type=5, mmsi=identity, nmea=[part]))
+            self.assertFalse(receiver.feed_json(envelope))
+        self.assertFalse(receiver.snapshot())
+        envelope['body']['nmea'] = [first, last]
+        self.assertEqual(receiver.feed_json(envelope)[0]['name'], 'PACIFIC STAR')
+
     def test_bad_checksum_and_invalid_armouring_are_rejected(self):
         receiver = AISReceiver()
         sentence = _class_a()
@@ -438,6 +581,55 @@ class AISReportTests(unittest.TestCase):
         self.assertEqual((report["longitude"], report["latitude"]), (-1.0, 2.0))
         self.assertEqual((report["speed_over_ground_knots"], report["course_over_ground_deg"]),
                          (15.0, 240.0))
+
+    def test_local_speed_ceiling_is_a_lower_bound_only_on_its_fix(self):
+        for kind, offset, length, width, maximum in ((1, 12, 130, 10, 102.2), (18, 8, 130, 10, 102.2),
+                                                    (19, 8, 274, 10, 102.2), (9, 12, 130, 10, 1022),
+                                                    (27, 41, 58, 6, 62)):
+            with self.subTest(kind=kind):
+                receiver = AISReceiver()
+                for code in (2**width - 2, 20, 2**width - 1):
+                    body = ('0' * offset + _bits(width, code)).ljust(length, '0')
+                    receiver.feed_nmea(_frame(kind, body), 'jetty', 100)
+                    row, = receiver.tracks(101)
+                    if code == 2**width - 2:
+                        self.assertTrue(row['speed_lower_bound'])
+                        self.assertEqual(row['speed_over_ground_knots'], maximum)
+                    else:
+                        self.assertNotIn('speed_lower_bound', row)
+                        self.assertEqual('speed_over_ground_knots' in row, code == 20)
+                self.assertNotIn('speed_lower_bound', receiver.tracks(702)[0])
+
+    def test_receiver_fallback_does_not_mix_limits_or_an_older_identity(self):
+        receiver = AISReceiver()
+        receiver.feed_nmea(_frame(27, '0' * 41 + '111110' + '0' * 9 + '10', 366967102), 'west', 99)
+        receiver.feed_nmea(_class_a(), 'east', 100)
+        newest = _type5(name='CURRENT NAME')
+        receiver.feed_nmea(newest, 'east', 102)
+        old, = receiver.feed_nmea(_type5(name='PREVIOUS NAME'), 'west', 101)
+        self.assertEqual(old['name'], 'PREVIOUS NAME')
+        row, = receiver.tracks(103, selected='366967102')
+        self.assertEqual((row['name'], row['identity_received_at'], row['latest_report']['raw_nmea']),
+                         ('CURRENT NAME', 102, newest))
+        self.assertNotIn('speed_lower_bound', row)
+        receiver.reset_source('east')
+        row, = receiver.tracks(104)
+        self.assertTrue(row['speed_lower_bound'])
+        self.assertTrue(row['position_delayed'])
+        self.assertEqual(row['position_source'], 'west')
+
+    def test_new_voyage_clears_unavailable_draught_and_destination_not_static_part_a(self):
+        reader = AISReceiver()
+        values = '0' * 256 + _bits(8, 255) + _sixbit('OLD PORT', 20) + '00'
+        reader.feed_nmea(_frame(5, values), received_at=100)
+        reader.feed_nmea(_frame(24, '00' + _sixbit('SHIP', 20)), received_at=101)
+        row, = reader.tracks(102)
+        self.assertEqual((row['destination'], row['draught_metres']), ('OLD PORT', 25.5))
+        reader.feed_nmea(_frame(5, '0' * 386), received_at=103)
+        row, = reader.tracks(104)
+        self.assertEqual(row['name'], 'SHIP')
+        self.assertNotIn('draught_metres', row)
+        self.assertNotIn('destination', row)
 
     def test_fragment_sharing_keeps_each_sender_and_connection_separate(self):
         payload = _type5().split(",")[5]

@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.4.0 · Kieran O'Rourke
+Version 2.4.1 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -260,11 +260,11 @@ Use Air, Air + sea or Sea to choose which traffic appears. The display choice ne
 
 ### Read separate reports
 
-Blue marks local AIS; purple marks an AISHub position. Unknown headings use squares. Beacon identities beginning with 970, 972 or 974 are flagged, not confirmed distress incidents. This display is not a navigation, distress monitoring or rescue service.
+Marine Radar shows local AIS in green and AISHub or AIS-catcher positions in purple. A square means neither heading nor course is available. Select a ship to see its speed. For example, ≥62 kt means at least 62 knots, not exactly 62. Beacon identities beginning with 970, 972 or 974 are flagged, not confirmed distress incidents. This display is not a navigation, distress monitoring or rescue service.
 
 Open Shipping messages and weather independently of ACARS. Filter by safety text, weather, notices, binary data, network traffic, position or identity. Select a report for UTC, channel, raw NMEA and decoded fields. Unrecognised binary applications retain a hex payload. GPS is local and is not an AIS message.
 
-Search summaries for wind, gusts, waves, current, water level, visibility, tidal windows and waterway notices. A ≥ or > sign marks a lower bound, not an exact reading. A missing reading is not zero. Select an entry for reported current depths, temperatures and other available measurements.
+Search summaries for wind, gusts, waves, current, water level, visibility, tidal windows and waterway notices. A ≥ or > sign marks a lower bound, not an exact reading. A missing reading is not zero. Select an entry for reported current depths, temperatures, salinity and ice, WMO ship observations or up to eight environmental sensor reports. An incomplete weather or area notice stays in Binary rather than triggering an alert.
 
 Choose WX in Sea to see the latest local AIS weather, tide or sensor report at the bottom of the map. Check the MMSI, channel and UTC receipt time. The sender may be far from the map centre and the measurement may be older than its receipt. Disconnected means that input is no longer connected. The card expires after one hour. Select Shipping messages to read the full report if it is still in the list.
 

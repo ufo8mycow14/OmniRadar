@@ -21,13 +21,20 @@ const OmniConsole = (() => {
       default: return row.category === filter;
     }
   }
+  function displayValue(row, key) {
+    const value = row[key];
+    if (value == null) return '—';
+    if (key === 'speed_over_ground_knots' && row.speed_lower_bound) return `≥${value}`;
+    if (key === 'draught_metres' && value === 25.5 && row.data_source === 'AIS') return `≥${value}`;
+    return String(value);
+  }
   function summary(row, messages) {
     if (messages) {
       const weather = row.weather;
       const info = row.summary || (weather ? `Wind ${weather.wind_knots ?? '—'} kt · Waves ${weather.wave_metres ?? '—'} m` : row.text || row.title);
       return `${row.utc.slice(11, 19)} UTC · ${row.category} · ${row.mmsi} · ${row.channel || '—'}\n${info}`;
     }
-    const speed = row.position_current ? `${row.speed_over_ground_knots ?? '—'} kt · ${row.course_over_ground_deg ?? '—'}°` : 'No current position';
+    const speed = row.position_current ? `${displayValue(row, 'speed_over_ground_knots')} kt · ${row.course_over_ground_deg ?? '—'}°` : 'No current position';
     return `${row.emergency || ''} ${row.name || row.callsign || row.target || 'AIS'} · ${row.mmsi}\n${row.data_source} · ${speed}`.trim();
   }
   function panel(id, locate) {
@@ -82,7 +89,7 @@ const OmniConsole = (() => {
         if (columns.length) {
           if (!button.children.length) button.replaceChildren(...columns.map(() => document.createElement('span')));
           columns.forEach(([fieldName, title], offset) => {
-            const cell = button.children[offset], value = String(row[fieldName] ?? '—');
+            const cell = button.children[offset], value = displayValue(row, fieldName);
             if (cell.textContent !== value) { cell.textContent = value; cell.title = `${title}: ${value}`; }
           });
         } else {
@@ -98,7 +105,7 @@ const OmniConsole = (() => {
         if (!active.has(key)) { button.remove(); entries.delete(key); }
       }
       const details = current && !messages && latest.selected_mmsi === selected && !pause.checked ? latest.selected_details :
-        current && columns.length ? columns.filter(([key]) => current[key] != null).map(([key, title]) => `${title}: ${current[key]}`).join('\n') :
+        current && columns.length ? columns.filter(([key]) => current[key] != null).map(([key, title]) => `${title}: ${displayValue(current,key)}`).join('\n') :
         current ? JSON.stringify(current, null, 2) : 'Select a report for details.';
       if (field('report').textContent !== details) field('report').textContent = details;
       if (!messages) byId('ship-locate').disabled = pause.checked || !current?.position_current;

@@ -8,7 +8,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelInd
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
                                QMenu, QPlainTextEdit, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
 
-from .ship_panel import COLUMNS, detail_text, vessel_name
+from .ship_panel import COLUMNS, detail_text, display_value, vessel_name
 from .native_sea_radar import marine_credits
 
 
@@ -41,11 +41,7 @@ class ShippingTable(QAbstractTableModel):
             if weather and not row.get('summary'):
                 summary = f"Wind {weather.get('wind_knots', '—')} kt · Waves {weather.get('wave_metres', '—')} m"
             return str((row['utc'][11:19], row['mmsi'], row['category'], summary, row['channel'] or '—')[index.column()])
-        key = COLUMNS[index.column()][0]
-        value = vessel_name(row) if key == 'vessel' else row.get(key)
-        if isinstance(value, float):
-            return str(round(value, 6 if key in ('latitude', 'longitude') else 2))
-        return str(value) if value is not None else '—'
+        return display_value(row, COLUMNS[index.column()][0])
 
     def replace(self, rows: list[dict[str, Any]]) -> None:
         if self.rows != rows:

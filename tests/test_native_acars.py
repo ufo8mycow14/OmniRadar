@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+import weakref
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'work/desktoplibs'), str(ROOT / 'work/applibs')]
@@ -156,11 +157,16 @@ class NativeAcarsFeedTests(unittest.TestCase):
                 {'id': 'dismissed', 'timestamp': 5, 'received_at': 55,
                  'protocol': 'acars', 'text': 'Old'},
             ]})
+            previous_panel = weakref.ref(panel)
+            dismissed_card = weakref.ref(panel._cards['dismissed'])
             panel.clear_feed()
             panel.hide_link_tests.setChecked(False)
             panel.search.setText('QF12')
             settings.sync()
             panel.close()
+            del panel
+            self.assertIsNone(previous_panel())
+            self.assertIsNone(dismissed_card())
 
             reopened = AcarsFeedPanel(settings=settings)
             self.addCleanup(reopened.close)

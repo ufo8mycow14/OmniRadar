@@ -315,6 +315,12 @@ assert.equal(dial.children.filter(child=>child.getAttribute('class')==='spoke').
 assert.ok(dial.children.some(child=>child.textContent.endsWith(' NM')));
 assert.equal(vesselMarker.icon.options.html.children[1].style.transform,'rotate(0deg)');
 assert.match(vesselMarker.icon.options.html.children.at(-1).textContent,/0\.0 kt/);
+for(const limited of [false, true, false]){
+  frwMap.setShipping('sea', [{...vessel, speed_over_ground_knots:62, speed_lower_bound:limited}]);
+  const text=vesselMarker.icon.options.html.children.at(-1).textContent;
+  assert.ok(text.endsWith('62.0 kt'));
+  assert.equal(text.includes('≥'),limited);
+}
 events.move();
 events.moveend();
 assert.equal(scope.children[0],dial);

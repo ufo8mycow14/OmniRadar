@@ -1,5 +1,13 @@
 # Changes
 
+## 2.4.1 — Read marine reports and display speed limits correctly · 13 December 2026
+
+- **fix(ais):** Respect the address padding in single- and multi-slot binary messages. Keep the radio state separate from application data. Reject conflicting fragments and keep retransmissions from extending the assembly timeout.
+- **feat(weather):** Decode WMO ship observations and up to eight environmental records. Show available salinity, ice and precipitation, and keep incomplete applications out of the weather card and notice alerts.
+- **fix(ships):** Keep newer identity details when an older report arrives. Clear withdrawn voyage information. Distinguish a speed lower bound from an exact measurement on the map, in the list and in alerts.
+- **fix(radar):** Place selected ship and beacon labels around nearby targets and controls on the desktop map. When WX would cover the selected ship, use the other bottom corner if space permits. Preserve the ATC Radar, Marine Radar and Map 3D controls.
+- **fix(desktop):** Forward aircraft selections without keeping the ACARS panel alive through a dismissed message. This prevents a crash when a panel closes before Qt processes the removal.
+
 ## 2.4.0 — Balance marine contributor requests · 13 December 2026
 
 - **feat(marine):** Add an AIS-catcher community tab for stations with an assigned UDP destination or approved no-cost read access. Sending and receiving remain independent and off by default.

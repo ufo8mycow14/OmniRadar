@@ -16,7 +16,7 @@ from frw.control import Controller
 from frw.radio_sources import _ProfileWorker, validate_profile
 from frw.runtime import Receiver
 from frw.ship_alerts import ShipAlerts
-from test_ais_reports import _class_a, _frame, _sixbit, _type5, _weather_frame
+from test_ais_reports import _application, _class_a, _frame, _sixbit, _type5, _weather_frame, _wmo_observation
 
 
 class ShipAlertTests(unittest.TestCase):
@@ -41,6 +41,31 @@ class ShipAlertTests(unittest.TestCase):
 
     def events(self):
         return self.controller.execute('/api/status').data['ship_alerts']['events']
+
+    def test_weather_card_and_alert_ignore_incomplete_observations(self):
+        self.configure(enabled=True, weather=True)
+        self.send(_application(21, _wmo_observation()))
+        self.send(_application(31, '0' * 284))
+        self.send(_application(26, '0' * 110))
+        self.send(_application(22, '0' * 56))
+        alert, = self.events()
+        self.assertEqual(alert['rule'], 'Weather')
+        self.assertIn('Wind 19.44 kt', alert['body'])
+        self.assertIn('Waves 2.5 m', self.service.sources.shipping()['weather_card']['summary'])
+
+    def test_uncertain_speed_does_not_rearm_a_faster_watch(self):
+        self.configure(enabled=True, speed_knots=70, cooldown=30)
+        with patch('time.time', return_value=1000) as clock, patch('frw.ship_alerts.time', time=clock, monotonic=clock):
+            fast = _frame(1, '0' * 12 + '1111111110' + '0' * 108)
+            self.send(fast)
+            self.send(_frame(27, '0' * 41 + '111110' + '0' * 11))
+            clock.return_value = 1040
+            self.send(fast)
+            alert, = self.alerts.snapshot()['events']
+            self.assertEqual(alert['body'], '≥102.2 kt over ground')
+            self.send(_frame(27, '0' * 58))
+            self.send(fast)
+            self.assertEqual(len(self.alerts.snapshot()['events']), 2)
 
     def test_live_only_and_optimistic_save(self):
         path = '/api/marine/alerts'

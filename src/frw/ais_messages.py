@@ -8,7 +8,9 @@ from typing import Any
 from pyais import decode
 from pyais.bit_vector import bit_vector
 from pyais.exceptions import AISBaseException
-from pyais.messages import MessageType8
+from pyais.messages import MessageType6, MessageType8
+
+from .ais_weather import met_hydro, weather_summary, wmo_ship
 
 
 NAMES = (
@@ -21,7 +23,9 @@ NAMES = (
     'Multi-slot binary', 'Long-range position',
 )
 MIN_BITS = (0, 168, 168, 168, 168, 424, 88, 72, 56, 168, 72, 168, 72, 72, 40,
-            88, 96, 80, 168, 312, 70, 272, 168, 160, 160, 40, 60, 96)
+            88, 96, 80, 168, 312, 70, 272, 168, 160, 160, 40, 64, 96)
+SENSOR_BITS = 112
+SENSOR_BATCH_BITS = 5 * SENSOR_BITS
 BEACONS = {'970': 'AIS-SART', '972': 'MOB', '974': 'EPIRB-AIS'}
 NAVIGATION = ('Under way using engine', 'At anchor', 'Not under command', 'Restricted manoeuvrability',
               'Constrained by draught', 'Moored', 'Aground', 'Fishing', 'Under sail', 'Reserved',
@@ -69,64 +73,14 @@ def _windows(data: str, legacy: bool) -> dict[str, Any]:
                                  'longitude': longitude if abs(longitude) <= 180 else None,
                                  'direction_deg': direction if direction < 360 else None,
                                  'speed_knots': speed / 10 if speed <= (126 if legacy else 251) else None}
+        if not legacy and speed == 251:
+            entry['speed_lower_bound'] = True
         for name, index in (('from_utc', offset), ('to_utc', offset + 11)):
             hour, minute = vector.get(index, 5), vector.get(index + 5, 6)
             entry[name] = f'{hour:02d}:{minute:02d}' if hour < 24 and minute < 60 else None
         windows.append(entry)
     month, day = int(data[:4], 2), int(data[4:9], 2)
     return {'month': month if 1 <= month <= 12 else None, 'day': day or None, 'windows': windows}
-
-
-def _weather(fields: dict[str, Any], function: int) -> dict[str, Any]:
-    limits = {
-        'wspeed': ('wind_knots', 0, 126), 'wgust': ('gust_knots', 0, 126),
-        'wdir': ('wind_deg', 0, 359), 'cspeed': ('current_knots', 0, 25.1),
-        'cdir': ('current_deg', 0, 359), 'waveheight': ('wave_metres', 0, 25.1),
-        'waveperiod': ('wave_seconds', 0, 60), 'wavedir': ('wave_deg', 0, 359),
-        'swellheight': ('swell_metres', 0, 25.1), 'airtemp': ('air_celsius', -60, 60),
-        'watertemp': ('water_celsius', -10, 50), 'pressure': ('pressure_hpa', 800, 1200),
-        'humidity': ('humidity_percent', 0, 100), 'waterlevel': ('level_metres', -10, 30),
-        'dewpoint': ('dew_point_celsius', -20, 50), 'wgustdir': ('gust_deg', 0, 359),
-        'swellperiod': ('swell_seconds', 0, 60), 'swelldir': ('swell_deg', 0, 359),
-        'cspeed2': ('current_2_knots', 0, 25.1), 'cdir2': ('current_2_deg', 0, 359),
-        'cspeed3': ('current_3_knots', 0, 25.1), 'cdir3': ('current_3_deg', 0, 359),
-        'cdepth2': ('current_2_depth_metres', 0, 30), 'cdepth3': ('current_3_depth_metres', 0, 30),
-        'seastate': ('sea_state_beaufort', 0, 12),
-    }
-    weather = {label: fields[field] for field, (label, lower, upper) in limits.items()
-               if field in fields and lower <= fields[field] <= upper}
-    if function in (21, 31):
-        if 0 <= fields.get('visibility', 127) <= 12.6:
-            weather.update(visibility_nm=fields['visibility'],
-                           visibility_exceeded=bool(fields.get('vislimit') or fields.get('visgreater')))
-        conditions = ('Clear', 'Cloudy', 'Rain', 'Fog', 'Snow', 'Typhoon or hurricane', 'Monsoon', 'Thunderstorm')
-        if function == 21 and 0 <= fields.get('weather', 8) < len(conditions):
-            weather['conditions'] = conditions[fields['weather']]
-        for field in ('leveltrend', 'pressuretend'):
-            if function == 31 and 0 <= fields.get(field, 3) <= 2:
-                label = 'level_trend' if field == 'leveltrend' else 'pressure_trend'
-                weather[label] = ('Steady', 'Falling', 'Rising')[fields[field]]
-        if fields.get('pressure') in (799, 1201):
-            weather['pressure_limit_hpa'] = '≤799' if fields['pressure'] == 799 else '≥1201'
-        limits_reached = [label for field, (label, _, upper) in limits.items()
-                          if upper in (126, 25.1) and fields.get(field) == upper]
-        if limits_reached:
-            weather['lower_bounds'] = limits_reached
-    return weather
-
-
-def _weather_summary(weather: dict[str, Any]) -> str:
-    parts = [weather['conditions']] if 'conditions' in weather else []
-    for key, label, unit in (('wind_knots', 'Wind', 'kt'), ('gust_knots', 'Gust', 'kt'),
-                             ('wave_metres', 'Waves', 'm'), ('current_knots', 'Current', 'kt'),
-                             ('level_metres', 'Level', 'm'), ('visibility_nm', 'Visibility', 'NM'),
-                             ('air_celsius', 'Air', '°C'), ('water_celsius', 'Water', '°C')):
-        if key in weather:
-            limit = '≥' if key in weather.get('lower_bounds', []) else ''
-            if key == 'visibility_nm' and weather.get('visibility_exceeded'):
-                limit = '>'
-            parts.append(f'{label} {limit}{weather[key]:g} {unit}')
-    return ' · '.join(parts) or ('Marine weather' if weather else 'Marine weather · no readings available')
 
 
 def _tide_summary(tide: dict[str, Any]) -> str:
@@ -136,7 +90,8 @@ def _tide_summary(tide: dict[str, Any]) -> str:
         if window['from_utc'] and window['to_utc']:
             readings.append(f"{window['from_utc']}–{window['to_utc']} UTC")
         if window['speed_knots'] is not None:
-            readings.append(f"{window['speed_knots']:g} kt")
+            limit = '≥' if window.get('speed_lower_bound') else ''
+            readings.append(f"{limit}{window['speed_knots']:g} kt")
         if window['direction_deg'] is not None:
             readings.append(f"{window['direction_deg']}°")
         if readings:
@@ -144,47 +99,107 @@ def _tide_summary(tide: dict[str, Any]) -> str:
     return ' · '.join(['Tidal window', *parts])
 
 
-def _binary(report: dict[str, Any], bits: str, message: Any) -> None:
+def _application_data(report: dict[str, Any], bits: str) -> str:
     kind = report['message_type']
-    start = {6: 72, 8: 40}.get(kind, 40 + (30 if bits[38] == '1' else 0))
-    end = len(bits) - (20 if kind == 26 else 0)
+    fields = report['fields']
+    addressed = kind in (25, 26) and bits[38] == '1'
+    start = 72 if kind == 6 or addressed else 40
+    end = len(bits)
+    if kind == 25 and end > 168:
+        raise ValueError('Single-slot message exceeds one slot.')
+    if kind == 26:
+        if end % 8 == 0:
+            end -= 24
+        elif not addressed and end % 8 == 4:
+            end -= 20
+            report['unaligned_tail'] = True
+        else:
+            raise ValueError('Invalid multi-slot message alignment.')
+        fields['radio'] = int(bits[-20:], 2)
     structured = kind in (6, 8) or bits[39] == '1'
     if end < start + (16 if structured else 0):
         raise ValueError('Truncated binary application.')
+    if kind in (25, 26):
+        fields.pop('app_id', None)
+        if structured:
+            fields['app_id'] = int(bits[start:start + 16], 2)
     if structured:
         report['dac'] = int(bits[start:start + 10], 2)
         report['fi'] = int(bits[start + 10:start + 16], 2)
         start += 16
     data = bits[start:end]
     report.update(binary_hex=_pack(data).hex(), binary_bits=len(data))
+    if kind in (25, 26):
+        fields['data'] = report['binary_hex']
+    return data
+
+
+def _complete_application(function: int, size: int) -> bool:
+    if function == 26:
+        return SENSOR_BITS <= size <= 8 * SENSOR_BITS and size % SENSOR_BITS == 0
+    if function in (22, 23):
+        areas, padding = divmod(size - 55, 87)
+        return 1 <= areas <= 10 and padding in (0, -(55 + 87 * areas) % 8)
+    return size >= {11: 296, 13: 412, 14: 102, 21: 304, 31: 304, 32: 97}.get(function, 0)
+
+
+def _binary(report: dict[str, Any], bits: str, message: Any) -> None:
+    kind = report['message_type']
+    data = _application_data(report, bits)
     if report.get('dac') != 1:
         return
     function = report['fi']
-    if function in (14, 32) and len(data) >= (102 if function == 14 else 97):
+    if not _complete_application(function, len(data)):
+        if kind in (6, 8):
+            header_keys = ('msg_type', 'repeat', 'mmsi', 'seqno', 'dest_mmsi', 'retransmit', 'dac', 'fid')
+            report['fields'] = {key: value for key, value in report['fields'].items() if key in header_keys}
+            report['fields']['data'] = report['binary_hex']
+        return
+    if function in (14, 32):
         tide = _windows(data, function == 14)
         report.update(category='Weather', title='Tidal window', tide=tide, summary=_tide_summary(tide))
-    elif function == 13 and len(data) >= 412:
+    elif function == 13:
         vector = bit_vector.from_bytes(_pack(data))
         closure = {field: vector.get_str(offset, 120).strip('@ ') for field, offset in (
             ('reason', 0), ('from', 120), ('to', 240))}
-        report.update(category='Notices', title='Fairway closed', closure=closure,
-                      radius=vector.get(360, 10), unit=('m', 'km', 'nm', 'cbl')[vector.get(370, 2)])
+        report.update(category='Notices', title='Fairway closed', closure=closure)
+        radius = vector.get(360, 10)
+        if radius <= 1000:
+            report.update(radius=radius, unit=('m', 'km', 'nm', 'cbl')[vector.get(370, 2)])
         report['summary'] = ' · '.join(['Fairway closed', *filter(None, closure.values())])
         for key, offset in (('start_local', 372), ('end_local', 392)):
-            report[key] = {'day': vector.get(offset, 5), 'month': vector.get(offset + 5, 4),
-                           'hour': vector.get(offset + 9, 5), 'minute': vector.get(offset + 14, 6)}
-    elif function in (11, 31, 21, 26, 22, 23):
+            report[key] = {name: value for name, value, lower, upper in (
+                ('day', vector.get(offset, 5), 1, 31), ('month', vector.get(offset + 5, 4), 1, 12),
+                ('hour', vector.get(offset + 9, 5), 0, 23), ('minute', vector.get(offset + 14, 6), 0, 59))
+                if lower <= value <= upper}
+    elif function == 21 and data[0] == '1':
+        weather, observation = wmo_ship(data)
+        report.update(category='Weather', title='Ship weather · WMO', weather=weather,
+                      observation=observation, summary=weather_summary(weather))
+    elif function == 26:
+        header = '001000' + bits[6:38] + '00' + f'{1:010b}{function:06b}'
+        sensors = []
+        for start in range(0, len(data), SENSOR_BATCH_BITS):
+            block = header + data[start:start + SENSOR_BATCH_BITS]
+            section: Any = MessageType8.from_vector(bit_vector.from_bytes(_pack(block)))
+            sensors.extend(_safe(section.reports))
+        if kind == 8:
+            report['fields']['reports_data'] = report['binary_hex']
+        labels = [f"Site {sensor['site']}: {sensor['sensor_str']}" for sensor in sensors]
+        report.update(category='Weather', title='Environmental sensors', sensors=sensors, summary=' · '.join(labels))
+    elif function in (11, 31, 21, 22, 23):
         if kind in (25, 26) or (kind == 6 and function != 23):
-            envelope = '001000' + bits[6:38] + '00' + bits[start - 16:end]
-            message = MessageType8.from_vector(bit_vector.from_bytes(_pack(envelope)))
+            body = f'{1:010b}{function:06b}' + data
+            if function == 23 and report.get('addressed_to'):
+                envelope = '000110' + bits[6:38] + '00' + bits[40:70] + '00' + body
+                message = MessageType6.from_vector(bit_vector.from_bytes(_pack(envelope)))
+            else:
+                envelope = '001000' + bits[6:38] + '00' + body
+                message = MessageType8.from_vector(bit_vector.from_bytes(_pack(envelope)))
         fields = _safe(message.asdict(enum_as_int=True))
         if function in (11, 31, 21) and 'wspeed' in fields:
-            weather = _weather(fields, function)
-            report.update(category='Weather', title='Marine weather', weather=weather, summary=_weather_summary(weather))
-        elif function == 26 and hasattr(message, 'reports'):
-            sensors = _safe(message.reports)
-            labels = [f"Site {sensor['site']}: {sensor['sensor_str']}" for sensor in sensors]
-            report.update(category='Weather', title='Environmental sensors', sensors=sensors, summary=' · '.join(labels))
+            weather = met_hydro(fields, function)
+            report.update(category='Weather', title='Marine weather', weather=weather, summary=weather_summary(weather))
         elif function in (22, 23) and 'notice' in fields:
             areas = _safe(message.sub_areas)
             cancelled = fields['notice'] == 126 or fields.get('duration') == 0
@@ -229,11 +244,15 @@ def decode_message(bits: str, sentences: tuple[str, ...], stamp: float, source_i
                             21: 'Virtual aid' if fields.get('virtual_aid') else 'Physical aid'}[kind]
         if abs(fields['lat']) <= 90 and abs(fields['lon']) <= 180:
             report.update(latitude=fields['lat'], longitude=fields['lon'])
+        if 'accuracy' in fields:
+            report['position_accuracy'] = bool(fields['accuracy'])
         if kind == 9:
             if fields['alt'] < 4095:
                 report['altitude_metres'] = fields['alt']
             if fields['speed'] < 1023:
                 report['speed_over_ground_knots'] = fields['speed']
+                if fields['speed'] == 1022:
+                    report['speed_lower_bound'] = True
             if fields['course'] < 360:
                 report['course_over_ground_deg'] = fields['course']
         if kind == 21:
