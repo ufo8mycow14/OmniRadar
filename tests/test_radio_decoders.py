@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import json
 import unittest
@@ -11,6 +12,8 @@ from frw.radio_decoders import (RadioDecoderError, decoder_catalog,
                                 decoder_environment, resolve_decoder,
                                 resolve_device_key, resolve_device_serial,
                                 stable_backend_available, xng_executable)
+
+XNG_NAME = 'xng.exe' if os.name == 'nt' else 'xng'
 
 
 class RadioDecoderCatalogTests(unittest.TestCase):
@@ -47,7 +50,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
     def test_resolves_profile_to_exact_json_argv_without_shell_fragments(self):
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary)
-            exe = bundle / "decoder" / "xng" / "xng.exe"
+            exe = bundle / "decoder" / "xng" / XNG_NAME
             exe.parent.mkdir(parents=True)
             exe.write_bytes(b"synthetic executable marker")
             argv = resolve_decoder({
@@ -65,25 +68,24 @@ class RadioDecoderCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             app = Path(temporary) / "app"
             root = app / "runtime"
-            exe = root / "decoder" / "xng" / "xng.exe"
+            exe = root / "decoder" / "xng" / XNG_NAME
             library = exe.parent / "soapy" / "Library"
             (library / "bin").mkdir(parents=True)
             (library / "lib" / "SoapySDR" / "modules0.8").mkdir(parents=True)
             (app / "_internal").mkdir(parents=True)
             exe.write_bytes(b"marker")
-            original = {"PATH": "C:\\Windows\\System32"}
+            original = {"PATH": os.defpath}
             env = decoder_environment({}, root, original)
             self.assertEqual(env["SOAPY_SDR_ROOT"], str(library))
-            self.assertTrue(env["PATH"].startswith(str(app / "_internal")))
-            self.assertIn(str(library / "bin"), env["PATH"])
-            self.assertEqual(original, {"PATH": "C:\\Windows\\System32"})
+            self.assertEqual(env["PATH"], os.pathsep.join([str(app / "_internal"), str(library / "bin"), os.defpath]))
+            self.assertEqual(original, {"PATH": os.defpath})
 
     def test_stable_backend_is_unavailable_without_the_pinned_component(self):
         with tempfile.TemporaryDirectory() as temporary:
             xng = Path(temporary) / "decoder" / "xng"
             module = xng / "soapy" / "Library" / "lib" / "SoapySDR" / "modules0.8"
             module.mkdir(parents=True)
-            (xng / "xng.exe").write_bytes(b"marker")
+            (xng / XNG_NAME).write_bytes(b"marker")
             (module / radio_decoders._STABLE_DRIVER_NAME).write_bytes(b"unverified")
             self.assertFalse(stable_backend_available(temporary))
             with self.assertRaisesRegex(RadioDecoderError, "pinned package hash"):
@@ -98,7 +100,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
         with self.assertRaises(RadioDecoderError):
             resolve_device_key("rtl:" + "A" * 64, inventory)
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"marker")
             profile = {"decoder_id": "xng", "protocol": "acars", "device_index": 0,
                        "device_key": key, "frequency_hz": 131_550_000}
@@ -109,7 +111,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
         key = "rtl:" + "b" * 64
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            exe = root / "decoder" / "xng" / "xng.exe"
+            exe = root / "decoder" / "xng" / XNG_NAME
             module = exe.parent / "soapy" / "Library" / "lib" / "SoapySDR" / "modules0.8"
             module.mkdir(parents=True)
             exe.write_bytes(b"marker")
@@ -133,7 +135,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
     def test_stable_backend_rejects_manifest_identity_or_hash_mismatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            exe = root / "decoder" / "xng" / "xng.exe"
+            exe = root / "decoder" / "xng" / XNG_NAME
             module = exe.parent / "soapy" / "Library" / "lib" / "SoapySDR" / "modules0.8"
             module.mkdir(parents=True)
             exe.write_bytes(b"marker")
@@ -154,7 +156,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
     def test_stable_backend_fails_closed_on_unreadable_or_non_object_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            exe = root / "decoder" / "xng" / "xng.exe"
+            exe = root / "decoder" / "xng" / XNG_NAME
             module = exe.parent / "soapy" / "Library" / "lib" / "SoapySDR" / "modules0.8"
             module.mkdir(parents=True)
             exe.write_bytes(b"marker")
@@ -169,7 +171,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
 
     def test_key_profile_uses_serial_only_when_unique_serial_fallback_is_supplied(self):
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"marker")
             argv = resolve_decoder({"decoder_id": "xng", "protocol": "acars",
                                     "device_index": 0, "device_key": "rtl:" + "c" * 64,
@@ -178,7 +180,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
 
     def test_accepts_stable_serial_selector_and_optional_receiver_position(self):
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"synthetic executable marker")
             argv = resolve_decoder({
                 "decoder_id": "xng", "protocol": "ais", "device_index": "serial:RTL123",
@@ -191,7 +193,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
 
     def test_resolves_aprs_time_and_eot_to_published_xng_modes(self):
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"marker")
             base = {"decoder_id": "xng", "device_index": "serial:RTL123",
                     "sample_rate": 2_400_000}
@@ -206,7 +208,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
 
     def test_rejects_unknown_mode_and_arbitrary_sdr_selector(self):
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"marker")
             base = {"decoder_id": "xng", "protocol": "acars", "device_index": "serial:RTL123",
                     "frequency_hz": 131_550_000}
@@ -221,7 +223,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
 
     def test_rejects_invalid_tuning_and_channel_bounds(self):
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"marker")
             base = {"decoder_id": "xng", "protocol": "acars", "device_index": "serial:RTL123",
                     "frequency_hz": 131_550_000}
@@ -235,7 +237,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
 
     def test_omits_secrets_and_network_outputs_from_child_arguments(self):
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"marker")
             argv = resolve_decoder({"decoder_id": "xng", "protocol": "acars",
                                     "device_index": "serial:RTL123", "frequency_hz": 131_550_000,
@@ -246,7 +248,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
 
     def test_rejects_unresolved_numeric_or_ambiguous_tuner_selectors(self):
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"marker")
             base = {"decoder_id": "xng", "protocol": "acars", "frequency_hz": 131_550_000}
             with self.assertRaisesRegex(RadioDecoderError, "no unique RTL serial"):
@@ -266,7 +268,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
             resolve_device_serial(0, [{"index": "0", "serial": "DUP"},
                                       {"index": "1", "serial": "DUP"}])
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"marker")
             argv = resolve_decoder({"decoder_id": "xng", "protocol": "aero_c",
                                     "device_index": 0, "device_serial": "RTL0001",
@@ -278,7 +280,7 @@ class RadioDecoderCatalogTests(unittest.TestCase):
 
     def test_gates_direct_airframes_feed_to_documented_modes_and_requires_station_id(self):
         with tempfile.TemporaryDirectory() as temporary:
-            exe = Path(temporary) / "xng.exe"
+            exe = Path(temporary) / XNG_NAME
             exe.write_bytes(b"marker")
             base = {"decoder_id": "xng", "device_index": "serial:RTL123",
                     "frequency_hz": 131_550_000, "airframes_share_enabled": True,

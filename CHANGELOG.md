@@ -1,5 +1,13 @@
 # Changes
 
+## Source checks after 2.3.5 · 13 December 2026
+
+- **test(linux):** Isolate USB scanner fixtures, check platform-specific key protection, exercise profile ownership and recovery on Linux, and verify that unsupported API credential storage fails without saving a key.
+- **test(receivers):** Exercise two concurrent AIS streams and an ACARS stream at different rates, including part-line reads, corrupt checksums, source identity and shutdown.
+- **test(runner):** Prefer the selected Python environment over old local Qt libraries, verify the pinned versions and support optional numbered batches. The default still runs every source test.
+- **test(desktop):** Finish the first status request before injecting aircraft, wait for actual receiver samples rather than sleeping, and isolate simulated process cleanup. No change to the installed application.
+- **docs(linux):** Distinguish the tested source, virtual display and simulated serial devices from unverified Linux packages, physical receivers and account access. Explain which provider credentials cannot be saved on Linux.
+
 ## 2.3.5 — Keyboard access to Sea and the three map views · 13 December 2026
 
 - **fix(desktop):** Keep focus in Traffic when the Ships panel opens. Press Down twice from Air to reach Sea. Tab and Shift+Tab now enter the view switch on the selected button, including after a menu or traffic change.

@@ -51,8 +51,9 @@ class ApiDataControlTests(unittest.TestCase):
         self.receiver.log.close()
         self.temporary.cleanup()
 
-    def configure_flightaware(self):
-        result = self.controller.execute('/api/api-data', 'POST', {
+    def configure_flightaware_fixture(self):
+        service = self.receiver.api_data_service()
+        settings = {
             'bounds': '-34,-36,137,139',
             'providers': {
                 'opensky': {
@@ -65,9 +66,18 @@ class ApiDataControlTests(unittest.TestCase):
                     'credentials': {'api_key': 'fixture-aeroapi-key'},
                 },
             },
-        })
+        }
+        if os.name != 'nt':
+            denied = self.controller.execute('/api/api-data', 'POST', settings)
+            self.assertEqual(denied.status, 400, denied.data)
+            self.assertIn('DPAPI', denied.data['error'])
+            self.assertNotIn('fixture-aeroapi-key', str(denied.data))
+            self.assertFalse(service._credentials_path.exists())
+            self.assertFalse(service.settings()['providers']['flightaware']['has_credentials'])
+            service._credentials['flightaware'] = settings['providers']['flightaware'].pop('credentials')
+        result = self.controller.execute('/api/api-data', 'POST', settings)
         self.assertEqual(result.status, 200, result.data)
-        return self.receiver.api_data_service()
+        return service
 
     def test_inspection_returns_sanitized_detail_dto_for_exact_result_row(self):
         service = self.receiver.api_data_service()
@@ -353,7 +363,6 @@ class ApiDataControlTests(unittest.TestCase):
         self.assertEqual(result.data['by_provider']['positions']['opensky']['rows'][0]['icao'], 'ABCDEF')
         self.assertEqual(len(result.data['by_provider']['positions']['planefinder']['rows'][0]['row_id']), 32)
 
-    @unittest.skipUnless(os.name == 'nt', 'Saving the fixture AeroAPI key uses Windows DPAPI')
     def test_authenticated_routes_fall_back_and_keep_provider_data_out_of_receiver_outputs(self):
         fixture = ProviderFixture(
             ProviderError('fixture rate limit', retry_after=30, status=429),
@@ -364,7 +373,7 @@ class ApiDataControlTests(unittest.TestCase):
             }], None),
         )
         with patch.object(self.receiver.feeder, 'start', side_effect=AssertionError('API requests never start a feeder')):
-            service = self.configure_flightaware()
+            service = self.configure_flightaware_fixture()
             service._providers = fixture
             server = ControlServer(('127.0.0.1', 0), self.receiver, ROOT / 'src/frw/web')
             thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True)
@@ -419,6 +428,8 @@ class ApiDataControlTests(unittest.TestCase):
                 self.assertNotIn(b'fixture-aeroapi-key', diagnostic)
                 self.assertNotIn(b'QFA12', diagnostic)
                 self.assertNotIn('fixture-aeroapi-key', self.controller.execute('/api/export').data)
+                if os.name != 'nt':
+                    self.assertFalse(service._credentials_path.exists())
             finally:
                 server.shutdown()
                 server.server_close()

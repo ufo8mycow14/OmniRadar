@@ -146,10 +146,16 @@ class PlatformSupportTests(unittest.TestCase):
                 return False
             feeder.stop_event.wait = stop_after_three_waits
             with patch('frw.runtime.subprocess.Popen', return_value=proc) as popen, \
+                 patch('frw.runtime.terminate_process_tree') as cleanup, \
                  patch('frw.runtime.time.monotonic', side_effect=[0, 300, 0, 300, 0, 300]):
                 feeder._run(['fr24feed'], {})
             self.assertEqual(popen.call_count, 3)
             self.assertEqual(wait_count, 3)
+            if popen.call_args.kwargs['start_new_session']:
+                self.assertEqual(cleanup.call_count, 3)
+                cleanup.assert_called_with(proc)
+            else:
+                cleanup.assert_not_called()
 
 
 if __name__ == '__main__':

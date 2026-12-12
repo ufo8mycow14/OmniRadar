@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from frw.config import ConfigError
 from frw.flarm import FlarmService, list_devices, resolve_primary_device
@@ -96,7 +97,13 @@ class FlarmServiceTests(unittest.TestCase):
                       '4\tno-serial\t0BDA:2838\t\trtl:' + 'e' * 64 + '\n').encode()
             return type('Result', (), {'returncode': 0, 'stdout': output})()
 
-        devices = list_devices('flarm-iq.exe', 0, run=run)
+        with patch('frw.flarm.os') as platform_os:
+            platform_os.name = 'posix'
+            self.assertEqual(list_devices('flarm-iq.exe', 0, run=run), [])
+            self.assertEqual(calls, [])
+            platform_os.name = 'nt'
+            devices = list_devices('flarm-iq.exe', 0, run=run)
+        self.assertEqual(len(calls), 1)
         self.assertEqual([device['serial'] for device in devices], ['secondary-02', ''])
         self.assertEqual([device['device_key'] for device in devices], ['rtl:'+'d'*64, 'rtl:'+'e'*64])
         self.assertEqual(calls[0][0], ['flarm-iq.exe', '--list', '--primary-index', '0'])

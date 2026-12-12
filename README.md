@@ -6,7 +6,7 @@
 
 OmniRadar is an independent open-source desktop application by **Kieran O'Rourke**. Watch aircraft and vessels on one map. Connect a compatible ADS-B / Mode S source or a serial AIS receiver, inspect reports, create aircraft and ship alerts and explore local reception statistics.
 
-The application uses **native Qt Widgets**. It opens in its own program window, with no Chrome, WebView or browser engine. Windows x64 is the tested target. Linux x86-64 support is in development; macOS is a future option.
+The application uses **native Qt Widgets**. It opens in its own program window, with no Chrome, WebView or browser engine. Windows x64 is the tested release target. The [Linux x86-64 source build](BUILDING.md#linux-x86-64-build-path) is experimental; macOS is a future option.
 
 **2.3.5 source · ATC Radar | Marine Radar | Map 3D.** ATC Radar is the default. Select **Sea** to open Marine Radar automatically. Its north-up dial shows approximate nautical-mile rings around the map centre and current AIS positions, not radar echoes. Choose **Air + sea** and **Marine Radar** to keep aircraft visible too. Map 3D raises aircraft by reported altitude above a tilted ground plane. All three buttons preserve centre, zoom and selection without changing reception or sharing. [Keyboard controls and map guide](docs/USER-GUIDE.md#map). For monitoring only, not navigation or traffic control.
 
@@ -113,7 +113,7 @@ The practice workspace starts with fictional aircraft and prefilled receiver, fi
 
 `pythonw.exe` avoids a persistent console window. A packaged build uses the windowed `OmniRadar.exe`. Choose a source under **Settings → Receiver and antenna**, save, then **Start receiver**. Do not use the example antenna coordinates for a real receiver.
 
-Linux uses the equivalent virtual-environment commands with `python3` and `.venv/bin/python`. A graphical session and Qt system dependencies are required. Linux runtime/hardware tests remain outstanding.
+Linux uses the equivalent virtual-environment commands with `python3` and `.venv/bin/python`. A graphical session and Qt system dependencies are required. See [Linux source checks and limitations](BUILDING.md#linux-x86-64-build-path) before connecting a receiver.
 
 ## Keep the app up to date
 
@@ -208,6 +208,7 @@ Support copies project/issue addresses for you to open separately; it never laun
 | Area | Evidence / limitation |
 | --- | --- |
 | Windows x64 native app | Built and exercised on Windows, with live RTL-SDR Blog V4 reception in the development installation. |
+| Linux x86-64 source | Practice and radar controls exercised on a virtual X11 display. Two simulated serial AIS inputs and a third ACARS input ran together, including disconnect and recovery. No physical USB or Linux installer validation. See [credential limits](docs/PROVIDERS.md#credential-storage). |
 | Filters, history and storage | Automated validation includes stale/missing values, retention, bounded storage and isolated playback. |
 | Native support and practice | Search/navigation, validation, filter evaluation and side-effect isolation tested. |
 | Flightradar24 upload | Previously corroborated by vendor reports and the owner's account-side online/recent-data confirmation for one installation. |

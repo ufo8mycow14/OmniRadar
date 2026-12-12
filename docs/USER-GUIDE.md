@@ -165,7 +165,7 @@ The intended receiver family is RTL2832U RTL-SDR with a suitable tuner for 1090 
 
 A device appearing in a USB list is not proof of usable reception. Airspy, HackRF, SDRplay, 978 MHz UAT and Kinetic proprietary binary modes are not supported USB paths in this application.
 
-Windows x64 is the tested platform. Linux x86-64 has source/build support but no hardware/runtime verification in this project. macOS is a future option.
+Windows x64 is the tested release platform. Linux x86-64 source checks used a virtual X11 display and simulated serial inputs. A Linux package and physical USB receivers have not been verified on Linux. macOS is a future option.
 
 <a id="inputs"></a>
 ## USB, network, serial and recording inputs
@@ -895,7 +895,7 @@ Normal desktop operation uses native widgets and no browser or HTTP control serv
 
 ### Protect your credentials
 
-Do not publish the profile, real logs, registration answers, sharing key or webhook URL. Windows uses DPAPI for secrets; Linux uses restricted file permissions. Do not disable TLS verification to solve a connection problem.
+Do not publish the profile, real logs, registration answers, sharing key or webhook URL. Windows uses DPAPI for secrets. Linux uses restricted files for supported secrets. It cannot save API Data credentials, Plane Finder sharing codes or Airframes API keys. Do not disable TLS verification to solve a connection problem.
 
 A headless loopback HTTP API exists for explicit development tests. It is not part of normal desktop operation and its session URL/token should never be posted.
 
@@ -933,7 +933,7 @@ Dependencies retain their own licences. The official Flightradar24 feeder is pro
 
 Source and issue tracker: https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App . Support can copy these addresses; it never launches a browser automatically.
 
-This project is not affiliated with or endorsed by Flightradar24 AB. Windows x64 is the tested target; Linux execution remains unverified and macOS is deferred. Active MLAT and real external notification delivery remain separately verifiable features, not guaranteed outcomes.
+This project is not affiliated with or endorsed by Flightradar24 AB. Windows x64 is the tested release target; Linux source support is experimental and macOS is deferred. Active MLAT and real external notification delivery remain separately verifiable features, not guaranteed outcomes.
 
 <a id="updates"></a>
 ## Software updates from GitHub

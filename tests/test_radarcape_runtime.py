@@ -1,4 +1,5 @@
 """Read-only Radarcape snapshots never enter RF reception callbacks or outputs."""
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -21,9 +22,10 @@ class RadarcapeRuntimeTests(unittest.TestCase):
         # Exercise pyserial reads and SBS framing without requiring a device driver.
         with tempfile.TemporaryDirectory() as directory, serial.serial_for_url(
                 "loop://", timeout=0.05) as stream:
+            port = "COM6" if os.name == "nt" else "/dev/ttyUSB6"
             settings = Settings(Path(directory))
             settings.save(validate({**settings.value, "receiver": "sbs-serial",
-                                    "serial_port": "COM6", "baudrate": 115200}))
+                                    "serial_port": port, "baudrate": 115200}))
             receiver = Receiver(settings, ROOT / "work/runtime")
             try:
                 with patch("serial.Serial", return_value=stream) as open_port:
@@ -36,7 +38,7 @@ class RadarcapeRuntimeTests(unittest.TestCase):
                         if rows:
                             break
                         time.sleep(0.02)
-                    open_port.assert_called_once_with("COM6", 115200, timeout=1)
+                    open_port.assert_called_once_with(port, 115200, timeout=1)
                     self.assertEqual(len(rows), 1)
                     self.assertEqual((rows[0]["icao"], rows[0]["altitude"],
                                       rows[0]["latitude"], rows[0]["longitude"]),

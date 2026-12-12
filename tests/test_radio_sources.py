@@ -1,5 +1,6 @@
 """Bounded multi-source profile lifecycle and protocol isolation tests."""
 from pathlib import Path
+from queue import Queue
 import socket
 import struct
 import sys
@@ -458,6 +459,51 @@ class RadioSourceTests(unittest.TestCase):
             profile = validate_profile(_profile(source="tcp"))
             self.assertFalse(manager._accept(profile, {"icao": "ABCDEF", "nested": {"voice": "..."}}))
             self.assertFalse(manager._accept(profile, {"icao": "ABCDEF", "origin": "playback"}))
+
+    def test_two_serial_ais_feeds_and_acars_keep_separate_rates_and_traffic(self):
+        import serial
+
+        opened = Queue()
+
+        def loopback(port, baudrate):
+            stream = serial.serial_for_url('loop://', baudrate=baudrate, timeout=.05)
+            opened.put((port, stream))
+            return stream
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = self.make_sources(directory, serial_factory=loopback)
+            manager.configure([
+                _profile(id='aa000001', name='West', source='serial', serial_port='COM5', protocol='ais'),
+                _profile(id='bb000002', name='East', source='serial', serial_port='COM6', protocol='ais', baud_rate=4800),
+                _profile(id='cc000003', name='Air', source='serial', serial_port='COM7'),
+            ])
+            manager.start()
+            try:
+                ports = dict(opened.get(timeout=5) for _ in range(3))
+                self.assertEqual({port: stream.baudrate for port, stream in ports.items()},
+                                 {'COM5': 38400, 'COM6': 4800, 'COM7': 115200})
+                west = _class_a(123456789).encode('ascii')
+                ports['COM5'].write(west[:12])
+                ports['COM6'].write(_class_a(223456789).encode('ascii') + b'\r\n')
+                ports['COM7'].write(b'{"icao":"ABCDEF","callsign":"AIR1"}\r\n')
+                ports['COM5'].write(west[12:] + b'\r\n' + west[:-2] + b'ZZ\r\n')
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    counts = {row['id']: (row['accepted'], row['rejected']) for row in manager.snapshot()['profiles']}
+                    if counts == {'aa000001': (1, 1), 'bb000002': (1, 0), 'cc000003': (1, 0)}:
+                        break
+                    time.sleep(.02)
+                else:
+                    self.fail(f'Unexpected receiver counts: {counts}')
+                marine = manager.shipping()
+                self.assertEqual(marine['active'], 2)
+                self.assertEqual({row['mmsi']: row['source_id'] for row in marine['tracks'] if row['position_current']},
+                                 {'123456789': 'aa000001', '223456789': 'bb000002'})
+                self.assertEqual([row['callsign'] for row in manager.snapshot()['messages']], ['AIR1'])
+            finally:
+                manager.stop()
+            self.assertTrue(all(not stream.is_open for stream in ports.values()))
+            self.assertFalse(any(row['position_current'] for row in manager.shipping()['tracks']))
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ py -3.12 -m venv .venv
 
 Practice needs no receiver, native runtime payload, account or profile. It does not make network requests. For the full native desktop use `.\.venv\Scripts\pythonw.exe src/launcher.py`; `pythonw` avoids a console window on Windows. Source execution supports Beast/AVR/SBS input through Python. USB and I/Q input additionally require the platform decoder, and registration/upload require the optional feeder runtime.
 
-On Linux use `python3 -m venv .venv`, `.venv/bin/python -m pip install -r requirements.txt -r requirements-desktop.txt`, and `.venv/bin/python src/launcher.py --practice`. Run in a graphical session with Qt's platform dependencies installed. Linux execution is not yet verified by this project's Windows test results.
+On Linux use `python3 -m venv .venv`, `.venv/bin/python -m pip install -r requirements.txt -r requirements-desktop.txt`, and `.venv/bin/python src/launcher.py --practice`. Run in a graphical session with Qt's platform dependencies installed. See [Linux verification and limitations](#linux-x86-64-build-path) before configuring a station.
 
 The launcher retains compatibility with project-local dependencies in `work/applibs` and `work/desktoplibs`. Normal users can use the virtual environment instead. Normal desktop operation is Qt Widgets, Qt Network and QPainter; no WebEngine or browser process is used.
 
@@ -26,7 +26,9 @@ The optional [.env.example](.env.example) lists **test-process** defaults. The a
 .\.venv\Scripts\python.exe scripts/generate-help.py
 ```
 
-`check-source.py` runs the portable application-logic/native-widget tests without requiring privately staged binaries or a radio. It uses offscreen Qt and temporary test profiles. Linux-specific skips and OS differences must be reported as such. It does not establish live radio, upload, MLAT, real email delivery or screen-reader conformance.
+`check-source.py` runs the portable application-logic/native-widget tests without requiring privately staged binaries or a radio. It uses offscreen Qt and temporary test profiles. The runner loads Qt from the selected environment before looking in the legacy dependency folders, prints the versions and checks them against `requirements-desktop.txt`. If they do not match, install the pinned desktop requirements in the active environment. Linux-specific skips and OS differences must be reported as such. It does not establish live radio, upload, MLAT, real email delivery or screen-reader conformance.
+
+For a slow test host, split the same suite across isolated workers with `python scripts/check-source.py --shard 1/6` through `--shard 6/6`. Use identical source, dependencies and discovery order on all workers. The first number is one-based. Each worker runs every sixth test starting at its assigned index. Only a complete set of successful workers counts as a suite run; check the reported counts and skips. Omitting `--shard` still runs the full suite. Run `python scripts/check-controls.py` separately; it treats a skipped control as a failure.
 
 For static checks install the desktop requirements, `mypy==2.4.1` and `types-pyserial==3.5.0.20261122` in a test environment. Run `python -m mypy --strict --platform win32 src/frw` and repeat with `--platform linux`. Target selection does not replace running the software on the target OS. Neither development tool belongs in the installer.
 
@@ -110,7 +112,11 @@ The Blink patch implements `FUTEX_WAIT_BITSET` only for `MATCH_ANY` waits with a
 
 Required system packages include the compiler toolchain, CMake, pkg-config, Python venv, libusb development files, ncurses development files and Qt X11/XCB runtime dependencies. Check generated `ldd` reports for unresolved libraries. Linux USB/IQ uses 2.4 MS/s. Installation and desktop-check helpers are under `scripts/`; udev permission changes are a separate administrative action.
 
-The Linux build is experimental and needs a Linux graphical session, radio and service tests before release. No macOS package is currently provided.
+**Tested from source, not a Linux release.** An isolated x86-64 guest ran Linux 6.8 with Ubuntu 24.04 packages, Python 3.12 and Qt 6.12.1. A virtual X11 display exercised Practice, the ATC Radar / Marine Radar / Map 3D controls and Sea view recovery. Three Linux pseudo-terminals exercised pyserial at 38,400 and 4,800 bps for AIS and 115,200 bps for ACARS. Disconnecting and reconnecting one AIS input kept the others running. These are simulated serial devices, not live stations.
+
+To exercise the source checks on Linux, activate the environment and run `python scripts/check-source.py` and `python scripts/check-controls.py`. The loopback TLS tests need the `openssl` command. In a graphical X11 session, `QT_QPA_PLATFORM=xcb python src/launcher.py --practice` opens the practice window. Do not set `QT_QPA_PLATFORM=offscreen` for an interactive launch.
+
+The Linux package, physical USB access, real desktop session and external services still need verification before release. Review [credential storage](docs/PROVIDERS.md#credential-storage) before entering account details. No macOS package is currently provided.
 
 ## Version and publication
 

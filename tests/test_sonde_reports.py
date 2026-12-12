@@ -1,5 +1,6 @@
 """Radiosonde telemetry validation and Airframes payload-summary formatting."""
 from pathlib import Path
+import os
 import tempfile
 import sys
 import unittest
@@ -163,7 +164,7 @@ class SondeReportsTests(unittest.TestCase):
 
     def test_xng_sonde_profile_uses_native_json_and_airframes_feed(self):
         with tempfile.TemporaryDirectory() as temporary:
-            executable = Path(temporary) / "decoder" / "xng" / "xng.exe"
+            executable = Path(temporary) / "decoder" / "xng" / ("xng.exe" if os.name == "nt" else "xng")
             executable.parent.mkdir(parents=True)
             executable.write_bytes(b"test executable marker")
             argv = resolve_decoder({

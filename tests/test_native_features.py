@@ -34,23 +34,31 @@ class NativeFeatureTests(unittest.TestCase):
 
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(prefix='frw-native-features-')
+        self.addCleanup(self.temp.cleanup)
         self.receiver=Receiver(Settings(Path(self.temp.name)),ROOT/'work/runtime')
         self.network=patch.object(_MapCanvas,'_pump_tiles');self.network.start()
+        self.addCleanup(self.network.stop)
         self.ui_settings=patch('frw.desktop.QSettings',return_value=QSettings(str(Path(self.temp.name)/'ui.ini'),QSettings.Format.IniFormat))
         self.ui_settings.start()
+        self.addCleanup(self.ui_settings.stop)
         self.window=FlightRadarWindow(self.receiver)
+        self.addCleanup(self.close_window)
+        self.window.timer.stop();self.window.activation_timer.stop()
         self.window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
         self.window.show()
-        self.wait(lambda:self.window.feature_model.loaded and bool(self.window.last_status))
-        self.window.timer.stop();self.window.activation_timer.stop()
+        self.app.processEvents()
+        self.wait(lambda: self.window.feature_model.loaded and self.window.last_status and not self.window._poll_pending)
 
-    def tearDown(self):
-        self.window.close();self.wait(lambda:self.window._can_close)
-        # Await background read workers before removing the temporary database.
-        self.window.dispatcher.pool.shutdown(wait=True)
-        self.window.dispatcher.mutations.shutdown(wait=True)
-        self.window.deleteLater();self.app.processEvents();QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
-        self.network.stop();self.ui_settings.stop();self.temp.cleanup()
+    def close_window(self):
+        try:
+            self.window.close()
+            self.wait(lambda: self.window._can_close)
+        finally:
+            self.window.dispatcher.pool.shutdown(wait=True)
+            self.window.dispatcher.mutations.shutdown(wait=True)
+            self.window.deleteLater()
+            self.app.processEvents()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def test_incomplete_preferences_never_replace_last_valid_values(self):
         model = self.window.feature_model
@@ -94,7 +102,7 @@ class NativeFeatureTests(unittest.TestCase):
         self.window.feature_model.save({'filter_enabled':True,'filter':{**FILTER_DEFAULT,'altitude_max':1500}})
         self.wait(lambda:not self.window.feature_model.pending)
         self.assertEqual(self.window.table.rowCount(),1)
-        self.assertEqual([r['icao'] for r in self.window.map.canvas.rows],['ABC123'])
+        self.assertEqual(self.window.table.item(0, 0).text(), 'ONE')
         self.assertEqual([r['icao'] for r in self.window.map.canvas.rows],['ABC123'])
         self.assertEqual(self.receiver.settings.value,before)
         self.assertTrue((Path(self.temp.name)/'features.json').exists())

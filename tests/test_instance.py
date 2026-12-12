@@ -23,7 +23,7 @@ HELPER=textwrap.dedent('''\
 ''')
 
 
-@unittest.skipUnless(os.name=='nt','ProfileInstance uses native Windows synchronization objects.')
+@unittest.skipUnless(sys.platform in ('win32', 'linux'), 'Profile coordination requires Windows or Linux.')
 class ProfileInstanceTests(unittest.TestCase):
     def setUp(self):
         self.temporary=tempfile.TemporaryDirectory()
@@ -53,7 +53,7 @@ class ProfileInstanceTests(unittest.TestCase):
         process=subprocess.Popen(
             [sys.executable,'-c',HELPER,str(ROOT/'src'),str(path or self.profile)],
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-            text=True,bufsize=1,creationflags=0x08000000)
+            text=True,bufsize=1,creationflags=0x08000000 if os.name == 'nt' else 0)
         self.processes.append(process)
         return process
 
@@ -73,7 +73,9 @@ class ProfileInstanceTests(unittest.TestCase):
         second=self.instance(self.root/'profile-b')
         self.assertTrue(first.acquire())
         self.assertTrue(second.acquire())
-        self.assertNotEqual(first._mutex_name,second._mutex_name)
+        self.assertTrue(first.request_activation())
+        self.assertFalse(second.activation_requested())
+        self.assertTrue(first.activation_requested())
         self.assertFalse((self.root/'profile-a').exists())
         self.assertFalse((self.root/'profile-b').exists())
 
@@ -81,11 +83,14 @@ class ProfileInstanceTests(unittest.TestCase):
         observer=self.instance()
         process=self.child()
         self.assertEqual(process.stdout.readline().strip(),'OWNER')
-        self.assertFalse(observer.acquire(),'The child owns the profile mutex while alive.')
+        self.assertFalse(observer.acquire(),'The child owns the profile lock while alive.')
         process.kill()
         process.wait(timeout=5)
         self.assertTrue(observer.acquire(),'A terminated owner must not strand its profile.')
-        self.assertTrue(observer.abandoned,'WAIT_ABANDONED is reported for startup recovery.')
+        if os.name == 'nt':
+            self.assertTrue(observer.abandoned,'WAIT_ABANDONED is reported for startup recovery.')
+        self.assertTrue(observer.request_activation())
+        self.assertTrue(observer.activation_requested())
         self.assertFalse(self.profile.exists())
 
     def test_close_is_idempotent_and_requests_fail_cleanly_after_close(self):

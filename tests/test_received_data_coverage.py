@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+from threading import Event
 import time
 import unittest
 from contextlib import closing
@@ -260,14 +261,22 @@ class ReceivedDataBackendTests(unittest.TestCase):
                 'measured_corrections': 10, 'corrected': 1, 'clean_accepted': 8,
                 'crc_fail': 1, 'untrusted_icao': 0, 'position_rejected': 0,
             }
-            service = ActivityService(Path(tmp), quality_status=lambda: dict(state))
+            sampled = {identity: Event() for identity in (1, 2)}
+
+            def quality_status():
+                snapshot = dict(state)
+                sampled[snapshot['quality_id']].set()
+                return snapshot
+
+            service = ActivityService(Path(tmp), quality_status=quality_status)
             service.start(validate({}))
-            time.sleep(0.7)
-            # Simulate receiver reconnect creating a fresh ReceptionQuality object
-            state.update(quality_id=2, mode_s=5, accepted=5, mode_ac=2, levels=5, power=2.5, strong=1,
-                         measured_corrections=5, corrected=0, clean_accepted=5)
-            time.sleep(0.7)
-            service.stop()
+            try:
+                self.assertTrue(sampled[1].wait(5), 'First receiver was not sampled')
+                state.update(quality_id=2, mode_s=5, accepted=5, mode_ac=2, levels=5, power=2.5, strong=1,
+                             measured_corrections=5, corrected=0, clean_accepted=5)
+                self.assertTrue(sampled[2].wait(5), 'Reconnected receiver was not sampled')
+            finally:
+                service.stop()
             report = service.store.report(service.settings.value, hours=1, mode='live')
             self.assertEqual(report['summary']['mode_ac'], 5)
             self.assertEqual(report['summary']['crc_fail'], 1)

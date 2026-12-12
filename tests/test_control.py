@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from http.client import HTTPConnection
 from pathlib import Path
 import re
+import stat
 import io, json, subprocess, sys, tempfile, threading, unittest, urllib.error, urllib.request, zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -300,10 +301,10 @@ class ControllerTests(unittest.TestCase):
         rtl_scan.assert_not_called()
 
     def test_linux_device_scan_uses_usb_test_tool_without_touching_running_receiver(self):
+        self.receiver.bundle = Path(self.temp.name) / 'bundle'
         tool = self.receiver.bundle/'tools/rtl_test'
         tool.parent.mkdir(parents=True, exist_ok=True)
         tool.touch()
-        self.receiver.bundle.mkdir(parents=True, exist_ok=True)
         result = subprocess.CompletedProcess([], 1, b'', b'Failed to open device #1.')
         banner_only = subprocess.TimeoutExpired(['rtl_test'], 1, output=b'Using device 0: RTL2838UHIDIR')
         with patch('frw.control.platform.system', return_value='Linux'), \
@@ -370,7 +371,12 @@ class ControllerTests(unittest.TestCase):
         applied = self.controller.execute('/api/import/apply', 'POST', {'text': text})
         self.assertEqual(applied.status, 200)
         self.assertEqual(self.settings.key(), key)
-        self.assertNotIn(key.encode(), self.settings.key_path.read_bytes())
+        if sys.platform == 'win32':
+            self.assertNotIn(key.encode(), self.settings.key_path.read_bytes())
+        else:
+            self.assertEqual(stat.S_IMODE(self.settings.directory.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(self.settings.key_path.stat().st_mode), 0o600)
+        self.assertNotIn(key.encode(), self.settings.path.read_bytes())
         values = validate({**self.settings.value, 'latitude': -34.912345, 'longitude': 138.612345})
         self.settings.save(values)
         exported = self.controller.execute('/api/export')
@@ -525,13 +531,15 @@ class ControllerTests(unittest.TestCase):
 
     def test_device_scan_uses_decoder_and_does_not_need_http(self):
         result = SimpleNamespace(stdout=b'0\tGeneric\tRTL2832U\t00000001\n', returncode=0)
-        with patch('frw.control.decoder_executable', return_value=Path('dummy-decoder')), \
+        with patch('frw.control.platform.system', return_value='Windows'), \
+             patch('frw.control.decoder_executable', return_value=Path('dummy-decoder')), \
              patch('frw.control.subprocess.run', return_value=result) as run:
             response = self.controller.execute('/api/devices')
         self.assertEqual(response.status, 200)
         self.assertEqual(response.data['devices'][0]['index'], '0')
         self.assertIsNone(response.data['error'])
         self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0], ['dummy-decoder', '--list-devices'])
 
     def test_invalid_requests_return_structured_results(self):
         for path, method, data, expected in (

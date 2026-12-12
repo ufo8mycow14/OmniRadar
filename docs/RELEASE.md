@@ -50,4 +50,4 @@ The A12E RTL2832U single-interface receiver driver fix is included. Live Windows
 
 Independent full-screen, docking, layout restoration and selection were tested with native Qt widgets. Interactive testing on two physical monitors was unavailable because Windows denied desktop automation access; no physical two-monitor validation is claimed.
 
-Past account-side upload confirmation covers the development station. They do not guarantee another receiver, antenna or account. Active vendor MLAT, external email/phone receipt, Linux runtime and screen-reader conformance remain unverified. No driver rebinding is performed merely to test an already working device.
+Past account-side upload confirmation covers the development station only. It does not guarantee acceptance for another receiver, antenna or account. [Linux source checks](../BUILDING.md#linux-x86-64-build-path) used a virtual display and simulated serial devices, not a Linux package or physical receiver. Active vendor MLAT, external email/phone receipt and screen-reader conformance remain unverified. No driver rebinding is performed merely to test an already working device.

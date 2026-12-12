@@ -2,6 +2,12 @@
 
 Receiving, contributing and requesting API data are three different actions. No website signup or account benefit is implied by selecting a provider. Ask the network to confirm the station, data rights and access plan. Keep private keys in the relevant settings panel, not in a script, URL, screenshot or environment template.
 
+## Credential storage
+
+On Windows, OmniRadar uses the current user's Windows Data Protection API (DPAPI). The experimental Linux source build cannot save credentials in **API Data**, a Plane Finder sharing code or an Airframes API key. OpenSky requests without a login are separate from authenticated requests. A successful test with a simulated provider does not mean you can save a provider key on Linux.
+
+The separate Flightradar24 sharing key and API token, marine settings and alert credentials use private files on Linux, not Windows encryption. Keep the entire profile private, including backups. You do not need any of these credentials to use Practice or monitor local serial AIS input.
+
 ## Aviation
 
 In the desktop app, open **Settings → Data sharing → Aviation** and select Flightradar24, Plane Finder, FlightAware, OpenSky Network or Airframes. The browser lists these under **Settings → Data sharing**. The FlightAware and OpenSky tabs edit the same contributor output; configure the separate clients against that one port. Incoming API requests have separate controls under **Settings → API Data**.
