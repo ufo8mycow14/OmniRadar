@@ -89,6 +89,51 @@ class AirframesLookupTests(unittest.TestCase):
         self.assertNotIn("messages", result["airframe"])
         self.assertNotIn("test-api-key", json.dumps(result))
 
+    def test_malformed_provider_reply_does_not_leave_a_pending_lookup(self):
+        for body, length in ((self.record(), 1000), (b'[' * 1500, None), (dict(self.record(), id=10**500), None)):
+            with self.subTest(length=length):
+                self.lookup.clear_cache()
+                self.lookup._opener = lambda request, timeout: Response(body, content_length=length, url=request.full_url)
+                result = self.lookup.lookup_icao('A12B34')
+                if isinstance(body, dict) and length is None:
+                    self.assertIsNone(result['airframe']['id'])
+                else:
+                    self.assertEqual(result['error_code'], 'invalid_response')
+                self.assertFalse(self.lookup._in_flight)
+
+    def test_bad_timestamps_and_invalid_message_envelopes_never_match(self):
+        self.lookup.lookup_icao('A12B34')
+        result = self.lookup.lookup_current_flight('A12B34', 'AB123', observed_at=10**500)
+        self.assertEqual(result['error_code'], 'stale_observation')
+        self.assertIsNone(self.lookup._parse_timestamp(10**500))
+        for body, length in (({}, None), ([], 9), (b'[' * 1500, None)):
+            with self.subTest(length=length):
+                self.lookup._flight_cache.clear()
+                self.lookup._opener = lambda request, timeout: Response(body, content_length=length, url=request.full_url)
+                result = self.lookup.lookup_current_flight('A12B34', 'AB123', observed_at=self.utc_now)
+                self.assertEqual(result['error_code'], 'invalid_response')
+                self.assertFalse(self.lookup._flight_in_flight)
+
+    def test_invalid_record_cache_is_bounded_and_stale_identity_cannot_start_a_flight_query(self):
+        from frw.airframes_lookup import AIRFRAME_CACHE_LIMIT
+        from unittest.mock import patch
+        for number in range(AIRFRAME_CACHE_LIMIT + 1):
+            self.lookup.lookup_icao(f'{number:06X}')
+        self.assertEqual(len(self.lookup._failures), AIRFRAME_CACHE_LIMIT)
+        self.assertNotIn('000000', self.lookup._failures)
+        result = self.lookup.lookup_icao('A12B34')
+        def stale(icao):
+            self.lookup.clear_cache()
+            return result
+        with patch.object(self.lookup, 'cached_icao', side_effect=stale):
+            self.lookup._opener = lambda *_: self.fail('Invalidated aircraft must not be requested')
+            flight = self.lookup.lookup_current_flight('A12B34', 'AB123', observed_at=self.utc_now)
+            self.assertEqual(flight['error_code'], 'stale')
+
+    def test_quota_header_handles_leading_zeros_and_non_decimal_characters(self):
+        self.assertEqual(self.lookup._retry_after({'Retry-After': '0' * 5000 + '600'}), 600)
+        self.assertEqual(self.lookup._retry_after({'Retry-After': '²'}), 60)
+
     def test_anonymous_lookup_omits_authorization_and_can_be_disabled_or_rotated(self):
         anonymous_requests = []
 

@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.3.2 · Kieran O'Rourke
+Version 2.3.3 · Kieran O'Rourke
 
 All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -265,6 +265,8 @@ Open Shipping messages and weather independently of ACARS. Filter by safety text
 
 Search summaries for wind, gusts, waves, current, water level, visibility, tidal windows and waterway notices. A ≥ or > sign marks a lower bound, not an exact reading. A missing reading is not zero. Select an entry for reported current depths, temperatures and other available measurements.
 
+Choose WX in Sea to see the latest local AIS weather, tide or sensor report at the bottom of the map. Check the MMSI, channel and UTC receipt time. The sender may be far from the map centre and the measurement may be older than its receipt. Disconnected means that input is no longer connected. The card expires after one hour. Select Shipping messages to read the full report if it is still in the list.
+
 Pause a list to keep reading while the map updates. Unpause to locate a current position. Use Panels to move, float or close either list. Desktop columns can be resized and reordered; browser panels can be moved in Customise layout or opened in a window.
 
 ### Set ship alerts
@@ -318,12 +320,13 @@ Labels normally show the callsign or ICAO address, then altitude or GND and grou
 3. Use the antenna reticle button (or press Home on the map) to return to your receiver location, or the fit button (or press 0) to frame current received positions.
 4. Use Ctrl+F to open the Aircraft table and search. Choose Columns to show, hide or reorder its fields. In the desktop app, you can also drag a column header or resize it by its edge.
 5. Toggle the PTH button (or View → Airport flight paths) to display observed local arrival, departure and overflight tracks per airport, filtered by all flows, specific runways, or 8-point wind direction using bundled OurAirports runway geometry.
-6. Choose WX or View → Weather card to show nearby METAR weather at the bottom of the map without moving your panels. Choose WX again to hide it. The app sends the public four-letter airport code when it fetches weather. Choose the wind-direction control to view flight paths for the current wind.
-7. Open Filters to limit displayed traffic. Clear filters to restore all received aircraft.
-8. Use Find (Ctrl+F) to jump to a callsign or ICAO address without changing your saved filters. Click a column heading to sort the list; aircraft missing that value stay at the bottom.
-9. Distance, bearing, the map scale bar and the dotted rings follow your chosen display units (nautical miles in aviation display, or kilometres/metres in metric display); rings step every 50 units from your antenna latitude/longitude. Leave the station position unset and station rings/distances stay blank rather than guessing.
-10. An aircraft broadcasting an emergency squawk (7500, 7600 or 7700) or transponder emergency state flashes red on the map with a pulsing ring, and its list row is red. Display & units can switch the flashing off for a steady red marker. It is shown as received and is not independently verified.
-11. Window size and layout are remembered for next time. Close the details panel to regain space. The system tray icon shows live receiver status on hover, brings the window forward on click, and provides quick Start/Stop receiver and navigation actions on right-click.
+6. Choose WX or View → Weather card to open a small card at the bottom of the desktop map. Choose WX again to hide it. Sea shows locally received AIS weather in every view. Air + sea shows it with Marine Radar. The browser offers marine WX in both Sea and Air + sea. Opening marine WX does not request data from a provider.
+7. In Air, or in Air + sea with ATC Radar or Map 3D, desktop WX shows the selected airport’s METAR. It sends the four-letter airport code to fetch public observations. Check the observation time and any cached-data warning. Choose the wind-direction control to view flight paths for the current wind.
+8. Open Filters to limit displayed traffic. Clear filters to restore all received aircraft.
+9. Use Find (Ctrl+F) to jump to a callsign or ICAO address without changing your saved filters. Click a column heading to sort the list; aircraft missing that value stay at the bottom.
+10. Distance, bearing, the map scale bar and the dotted rings follow your chosen display units (nautical miles in aviation display, or kilometres/metres in metric display); rings step every 50 units from your antenna latitude/longitude. Leave the station position unset and station rings/distances stay blank rather than guessing.
+11. An aircraft broadcasting an emergency squawk (7500, 7600 or 7700) or transponder emergency state flashes red on the map with a pulsing ring, and its list row is red. Display & units can switch the flashing off for a steady red marker. It is shown as received and is not independently verified.
+12. Window size and layout are remembered for next time. Close the details panel to regain space. The system tray icon shows live receiver status on hover, brings the window forward on click, and provides quick Start/Stop receiver and navigation actions on right-click.
 
 ### Identify aircraft silhouettes
 

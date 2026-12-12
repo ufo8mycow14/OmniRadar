@@ -1,5 +1,14 @@
 # Changes
 
+## 2.3.3 — Marine weather on the map · 12 December 2026
+
+- **feat(wx):** Show the latest local AIS weather, tide or sensor summary at the bottom of the map. Show the transmitting MMSI, channel, receipt time and connection state. Keep the one-hour card separate from the scrolling message history, aircraft weather and external feeds.
+- **fix(map):** Fit weather cards between the view switch, map controls and attribution on small displays. Keep keyboard focus predictable when closing browser WX. Clear stale wind information on airport changes and label cached observations after a failed refresh.
+- **fix(sharing):** Discard queued Plane Finder observations after a station change and reject incomplete replies. Preserve an unreadable Airframes account file when editing receivers. Require explicit key replacement or removal to reset it.
+- **fix(inputs):** Bound malformed API replies and numbers, reject invalid timestamps and avoid displaying unrelated aircraft or airport records. Share response size and redirect checks across clients.
+- **perf(paths):** Stream history by aircraft and time, share validated airport and runway catalogues, and handle tracks crossing the date line.
+- **test:** Exercise the three display buttons, marine weather expiry, narrow layouts, input validation, account recovery and provider retry limits without sending observations to partners.
+
 ## 2.3.2 — Provider tabs and ship alerts · 12 December 2026
 
 - **fix(sharing):** Keep unsaved endpoint changes when a marine partner tab is reselected by keyboard or pointer. Separate saving the current partner from switching partners.

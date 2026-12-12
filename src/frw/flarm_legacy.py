@@ -144,7 +144,10 @@ def _coordinates_v6(payload: bytes, reference_lat: float,
     return latitude, longitude
 
 
-def _rx_epoch(value) -> int | None:
+LegacyReport = dict[str, str | int | float | bool]
+
+
+def _rx_epoch(value: object) -> int | None:
     if isinstance(value, datetime):
         if value.tzinfo is None:
             return None
@@ -156,7 +159,7 @@ def _rx_epoch(value) -> int | None:
     return int(value)
 
 
-def _privacy_event(address: int, rx_epoch: int) -> dict:
+def _privacy_event(address: int, rx_epoch: int) -> LegacyReport:
     # The caller may use this only to purge an in-memory short-lived track.
     return {
         'source': 'flarm-local', 'identity': f'{address:06X}',
@@ -165,7 +168,7 @@ def _privacy_event(address: int, rx_epoch: int) -> dict:
 
 
 def _decode_v7(payload: bytes, rx_epoch: int, latitude: float, longitude: float,
-               geoid_separation_m: float) -> dict | None:
+               geoid_separation_m: float) -> LegacyReport | None:
     address = _bits(payload, 0, 24)
     address_type = _bits(payload, 28, 2)
     if address_type == 3:  # anonymous address type
@@ -215,7 +218,7 @@ def _decode_v7(payload: bytes, rx_epoch: int, latitude: float, longitude: float,
 
 
 def _decode_v6(payload: bytes, rx_epoch: int, latitude: float, longitude: float,
-               geoid_separation_m: float) -> dict | None:
+               geoid_separation_m: float) -> LegacyReport | None:
     address = _bits(payload, 0, 24)
     address_type = _bits(payload, 28, 3)
     words = list(struct.unpack('<6I', payload))
@@ -262,8 +265,9 @@ def _decode_v6(payload: bytes, rx_epoch: int, latitude: float, longitude: float,
     }
 
 
-def decode_legacy(payload: bytes, rx_utc, station_lat: float, station_lon: float,
-                  geoid_separation_m: float = 0, *, now: float | None = None) -> dict | None:
+def decode_legacy(payload: bytes | bytearray | memoryview, rx_utc: datetime | float,
+                  station_lat: float, station_lon: float, geoid_separation_m: float = 0,
+                  *, now: float | None = None) -> LegacyReport | None:
     """Decode one CRC-checked 24-byte legacy frame from the local RF receiver.
 
     ``payload`` must already have passed the published radio demodulation,
@@ -280,17 +284,15 @@ def decode_legacy(payload: bytes, rx_utc, station_lat: float, station_lon: float
     if not isinstance(payload, (bytes, bytearray, memoryview)) or len(payload) != PAYLOAD_SIZE:
         return None
     payload = bytes(payload)
-    rx_epoch = _rx_epoch(rx_utc)
-    if rx_epoch is None:
-        return None
-    current = time.time() if now is None else float(now)
-    if not math.isfinite(current) or not current - 30 <= rx_epoch <= current + 3:
-        return None
     try:
+        rx_epoch = _rx_epoch(rx_utc)
+        current = time.time() if now is None else float(now)
         station_lat = float(station_lat)
         station_lon = float(station_lon)
         geoid_separation_m = float(geoid_separation_m)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    if rx_epoch is None or not math.isfinite(current) or not current - 30 <= rx_epoch <= current + 3:
         return None
     if not (math.isfinite(station_lat) and -90 <= station_lat <= 90 and
             math.isfinite(station_lon) and -180 <= station_lon <= 180 and

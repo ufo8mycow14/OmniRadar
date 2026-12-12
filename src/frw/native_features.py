@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QPushButton, QScrollArea, QSpinBox, QDoubleSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QToolTip)
+from .airport_paths import AirportEntry, load_airport_catalog
 from .features import FEATURE_DEFAULT, FILTER_DEFAULT, validate_filter, validate_features
 from .native_settings import fit_dialog
 CHANNEL_NAMES={'in_app':'In-app','sound':'Sound','desktop':'Desktop','email':'Email','webhook':'Webhook / phone'}
@@ -613,23 +614,16 @@ class StatisticsPage(QWidget):
         except OSError as error:
             self.model.notice.emit(str(error),True)
 
-_AIRPORT_CATALOG_CACHE = None
+_AIRPORT_CATALOG_CACHE: tuple[list[AirportEntry], tuple[str, ...]] | None = None
 
 
-def _load_airport_catalog():
+def _load_airport_catalog() -> tuple[list[AirportEntry], tuple[str, ...]]:
     global _AIRPORT_CATALOG_CACHE
-    catalog_path = Path(__file__).parent / 'data/airports.json'
-    if not catalog_path.exists():
-        return [], ()
-    stat = catalog_path.stat()
-    key = (stat.st_mtime_ns, stat.st_size)
-    if _AIRPORT_CATALOG_CACHE is not None and _AIRPORT_CATALOG_CACHE[0] == key:
-        records, haystacks = _AIRPORT_CATALOG_CACHE[1]
-        return [dict(item) for item in records], haystacks
-    records = tuple(json.loads(catalog_path.read_text('utf-8')))
-    haystacks = tuple(' '.join(str(v) for v in item.values()).casefold() for item in records)
-    _AIRPORT_CATALOG_CACHE = (key, (records, haystacks))
-    return [dict(item) for item in records], haystacks
+    records = load_airport_catalog()
+    if _AIRPORT_CATALOG_CACHE is None or _AIRPORT_CATALOG_CACHE[0] is not records:
+        haystacks = tuple(' '.join(str(value) for value in item.values()).casefold() for item in records)
+        _AIRPORT_CATALOG_CACHE = (records, haystacks)
+    return _AIRPORT_CATALOG_CACHE
 
 
 class AirportDialog(QDialog):
@@ -731,7 +725,7 @@ class FeaturePreferences(QScrollArea):
         self.display_rings=QCheckBox('Show range rings around my antenna on the map');displayform.addRow(self.display_rings)
         self.display_waypoints=QCheckBox('Show aviation waypoints (Settings → Aviation waypoint data selects the source)');displayform.addRow(self.display_waypoints)
         self.display_airport_paths=QCheckBox('Show observed airport flight paths (per-airport runway & wind flows)');displayform.addRow(self.display_airport_paths)
-        self.display_weather_card=QCheckBox('Show airport Weather card in bottom-right corner of map');displayform.addRow(self.display_weather_card)
+        self.display_weather_card=QCheckBox('Show airport or marine weather at the bottom of the map');displayform.addRow(self.display_weather_card)
         self.display_follow=QCheckBox('Keep the selected aircraft centred on the map');displayform.addRow(self.display_follow)
         self.display_cardinals=QCheckBox('Show compass and N/E/S/W cardinal labels');displayform.addRow(self.display_cardinals)
         self.display_flash=QCheckBox('Flash emergency aircraft red on the map (off = steady red)');displayform.addRow(self.display_flash)

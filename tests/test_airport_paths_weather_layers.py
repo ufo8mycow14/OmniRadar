@@ -23,6 +23,7 @@ from frw.airport_paths import (
     airport_runways,
     classify_live_flow,
     extract_airport_paths,
+    load_airport_catalog,
     load_runways,
     nearest_bundled_airports,
     runways_for_wind,
@@ -88,6 +89,76 @@ def _seed_airport_samples(directory: Path):
 
 
 class AirportPathsEngineTests(unittest.TestCase):
+    def test_damaged_bundled_data_is_skipped_and_recovers_after_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('frw.airport_paths.__file__', str(Path(tmp) / 'module.py')):
+            folder = Path(tmp) / 'data'
+            folder.mkdir()
+            airports = folder / 'airports.json'
+            runways = folder / 'runways.json'
+            airports.write_text('[')
+            runways.write_text('[]')
+            self.assertEqual(load_airport_catalog(), [])
+            self.assertEqual(load_runways(), {})
+            valid = dict(code='TEST', name='Example', latitude=-30, longitude=118, city='', country='', iata='')
+            damaged = [None, 'text', {}, dict(valid, latitude=91), dict(valid, longitude=10**500)]
+            airports.write_text(json.dumps([*damaged, valid]))
+            runway = dict(le='09', he='27', lh=90, hh=270, ft=3000, c=[0, 0, 0, 1])
+            runways.write_text(json.dumps({'TEST': [None, {}, dict(runway, c=[0, 0, 99, 1]),
+                                                     dict(runway, lh=False), runway], 'VOID': None}))
+            self.assertEqual(load_airport_catalog(), [valid])
+            self.assertEqual(load_runways(), {'TEST': [runway]})
+            self.assertEqual([end['ident'] for end in airport_runways('TEST')[1]], ['09', '27'])
+
+    def test_tracks_crossing_date_line_stay_together_but_different_aircraft_do_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = HistoryStore(Path(tmp))
+            connection = store.connect(FEATURE_DEFAULT, prune=False)
+            now = time.time()
+            try:
+                connection.executemany(
+                    'INSERT INTO samples (t, mode, icao, lat, lon, alt) VALUES (?, ?, ?, ?, ?, ?)',
+                    [(now - 120 + offset * 30, 'live', code, 0, longitude, 35000)
+                     for code in ('7C0101', '7C0102')
+                     for offset, longitude in enumerate((179.93, 179.97, -179.99, -179.95))])
+                connection.commit()
+            finally:
+                connection.close()
+            for longitude in (179.98, -179.98):
+                airport = dict(code='TEST', latitude=0, longitude=longitude, radius_nm=10)
+                result = extract_airport_paths(store.path, airport, now=now)
+                self.assertEqual(result['counts']['overflight'], 2)
+                self.assertEqual({row['icao'] for row in result['tracks']}, {'7C0101', '7C0102'})
+                for track in result['tracks']:
+                    self.assertEqual(track['points'][0], [0, 179.93])
+                    self.assertEqual(track['points'][-1], [0, -179.95])
+
+    def test_low_track_uses_vertical_rate_for_ambiguous_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = HistoryStore(Path(tmp))
+            connection = store.connect(FEATURE_DEFAULT, prune=False)
+            now = time.time()
+            try:
+                connection.executemany(
+                    'INSERT INTO samples (t, mode, icao, lat, lon, alt, vr) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    [(now - 90 + offset * 30, 'live', code, 0, longitude, 3500, rate)
+                     for code, rate in (('7C0101', -220), ('7C0102', 220))
+                     for offset, longitude in enumerate((-0.02, 0, 0.02))])
+                connection.commit()
+            finally:
+                connection.close()
+            airport = dict(code='TEST', latitude=0, longitude=0, radius_nm=10)
+            tracks = extract_airport_paths(store.path, airport, now=now)['tracks']
+            self.assertEqual({row['icao']: row['kind'] for row in tracks},
+                             {'7C0101': 'arrival', '7C0102': 'departure'})
+
+    def test_extreme_aircraft_measurements_do_not_crash_map(self):
+        row = dict(latitude=0, longitude=0, vertical_rate=-275, altitude=800)
+        airport = dict(latitude=0, longitude=0, radius_nm=10)
+        for field in row:
+            with self.subTest(field=field):
+                self.assertEqual(classify_live_flow({**row, field: 10 ** 500}, [airport]), '')
+        self.assertEqual(classify_live_flow(row, [{**airport, 'radius_nm': 'invalid'}]), '')
+
     def test_bundled_runway_catalog_contains_major_and_ga_airports(self):
         runways = load_runways()
         self.assertGreater(len(runways), 10000)
@@ -202,6 +273,66 @@ class NativeMapWeatherAndPathsUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_weather_does_not_substitute_clear_skies_or_another_airports_wind(self):
+        raw = dict(icaoId='YPAD', wdir=225, wspd=7, clouds=[{'cover':'BKN'}])
+        self.assertEqual(parse_metar_record(raw)['condition'], 'Mostly cloudy')
+        self.assertNotEqual(parse_metar_record({})['condition'], 'Clear')
+        card = WeatherCard()
+        self.addCleanup(card.deleteLater)
+        self.addCleanup(card.finish)
+        card.set_airports([{'code':'YPAD'}, {'code':'YSSY'}])
+        card._on_fetch_done('YPAD', raw, '')
+        self.assertIn('South-west', card.wind_label.text())
+        card.select_airport('YSSY')
+        self.assertNotIn('South-west', card.wind_label.text())
+        self.assertTrue(card.wind_action_button.isHidden())
+        card._on_fetch_done('YSSY', raw, '')
+        self.assertNotIn('South-west', card.wind_label.text())
+        self.assertNotIn('YSSY', card._raw_cache)
+
+    def test_reopening_weather_uses_recent_cache_and_rechecks_stale_airport(self):
+        card = WeatherCard()
+        self.addCleanup(card.deleteLater)
+        self.addCleanup(card.finish)
+        card.set_airports([{'code': 'YPAD'}])
+        card._on_fetch_done('YPAD', {'icaoId': 'YPAD', 'wdir': 90, 'wspd': 10}, '')
+        card._last_request['YPAD'] = 10
+        with patch('frw.native_weather.time.monotonic', return_value=609) as clock, \
+                patch('frw.native_weather.QApplication.platformName', return_value='test'), \
+                patch('frw.native_weather.threading.Thread') as worker:
+            card.show()
+            worker.assert_not_called()
+            card.hide()
+            clock.return_value = 610
+            card.show()
+            worker.return_value.start.assert_called_once()
+            card._on_fetch_done('YPAD', None, 'Weather unavailable')
+            self.assertIn('cached METAR', card.note_label.text())
+            card.refresh()
+            worker.return_value.start.assert_called_once()
+            card.set_airports([])
+            self.assertEqual(card._last_request, {})
+
+    def test_weather_range_and_transport_failures_leave_card_usable(self):
+        from http.client import IncompleteRead
+        for value in (True, float('nan'), float('inf'), 10 ** 500, 'unavailable'):
+            raw = {key:value for key in ('wdir','wspd','wgst','obsTime','temp','altim','visib')}
+            parsed = parse_metar_record(raw, 'metric')
+            self.assertEqual(parsed['wind_text'], 'Wind unavailable')
+            self.assertEqual([parsed[key] for key in ('temp_text','pressure_text','obs_text','vis_text')], ['—'] * 4)
+        card = WeatherCard()
+        self.addCleanup(card.deleteLater)
+        self.addCleanup(card.finish)
+        card.set_airports([{'code':'YPAD'}])
+        with patch.object(card, '_fetch_metar', side_effect=IncompleteRead(b'partial')):
+            card.refresh(force=True)
+            deadline = time.monotonic() + 2
+            while card._inflight and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(.005)
+        self.assertTrue(card.refresh_button.isEnabled())
+        self.assertIn('unavailable', card.condition_label.text().lower())
 
     def test_weather_metar_parsing_and_card_signals(self):
         self.assertEqual(wind_to_compass(225), ('SW', 'South-west'))

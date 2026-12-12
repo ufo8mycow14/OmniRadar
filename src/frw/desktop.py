@@ -50,7 +50,7 @@ from .waypoints import WaypointStore
 from .native_waypoints import WaypointDialog
 from .airport_paths import (WIND_DIRECTIONS, airport_runways, nearest_bundled_airports,
     runways_for_wind, track_matches_filter)
-from .native_weather import WeatherCard
+from .native_weather import MarineWeatherCard, WeatherCard
 from .app_icon import create_app_icon
 from .native_features import (FeatureModel, FilterDialog, StatisticsPage, AlertsPage, FeaturePreferences,
     AirportDialog, describe)
@@ -472,6 +472,10 @@ class OmniRadarWindow(QMainWindow):
         self.weather_card.windFlowRequested.connect(self._apply_weather_wind_flow)
         self.map.add_overlay(self.weather_card, 'weather-bottom-right')
         self.weather_card.hide()
+        self.marine_weather_card = MarineWeatherCard()
+        self.marine_weather_card.closeRequested.connect(lambda: self._toggle_weather_card(False))
+        self.map.add_overlay(self.marine_weather_card, 'weather-bottom-right')
+        self.marine_weather_card.hide()
         # Transient notices appear as a small chip over the top of the map;
         # persistent reception/sharing status is in the top bar (above).
         self.message = QLabel('')
@@ -541,6 +545,7 @@ class OmniRadarWindow(QMainWindow):
         self.ships.sourcesRequested.connect(self.open_receivers)
         self.ships.settingsRequested.connect(self._marine_settings)
         self.ships.messagesRequested.connect(lambda: self._show_marine(self.messages_dock))
+        self.marine_weather_card.messagesRequested.connect(lambda: self._show_marine(self.messages_dock))
         self.ships.locate.connect(self._locate_ship)
         if self.feature_model:
             self.ships.watchRequested.connect(self._watch_ship)
@@ -649,6 +654,7 @@ class OmniRadarWindow(QMainWindow):
         self._weather_action.triggered.connect(self._toggle_weather_card)
         menu.addAction(self._weather_action)
         self.map.weatherToggled.connect(self._toggle_weather_card)
+        self.map.marine_button.toggled.connect(self._sync_weather)
         self._waypoints_action = QAction('Aviation waypoints', self, checkable=True)
         self._waypoints_action.triggered.connect(self._toggle_waypoints)
         menu.addAction(self._waypoints_action)
@@ -1019,6 +1025,7 @@ class OmniRadarWindow(QMainWindow):
     def _change_traffic(self) -> None:
         mode = self.traffic.currentData()
         self.map.set_shipping(mode, self._marine_feed.get('tracks', []))
+        self._sync_weather()
         if mode != 'air' and self.isVisible():
             self._show_marine(self.ships_dock)
         self._refresh_marine()
@@ -1070,9 +1077,10 @@ class OmniRadarWindow(QMainWindow):
         selected = self.ships._current().get('mmsi', '')
         self.dispatcher.invoke('/api/marine' + ('?mmsi=' + selected if selected else ''), callback=received)
 
-    def _render_marine(self, feed: dict) -> None:
+    def _render_marine(self, feed: dict[str, Any]) -> None:
         self._marine_feed = feed
         self.map.set_shipping(self.traffic.currentData(), feed.get('tracks', []))
+        self.marine_weather_card.set_feed(feed)
         self.ships.set_feed(feed)
         self.messages.set_feed(feed)
 
@@ -1318,9 +1326,9 @@ class OmniRadarWindow(QMainWindow):
         self._paths_action.setChecked(paths_on)
         self.paths_dock.setVisible(paths_on)
         self.weather_card.set_units(display.get('units', 'aviation'))
-        self.weather_card.set_playback(self.config.get('receiver') == 'iq-file')
+        self.weather_card.set_playback(self.config.get('receiver') in ('iq-file', 'practice'))
         self._weather_action.setChecked(bool(display.get('weather_card', False)))
-        self.weather_card.setVisible(self._weather_action.isChecked())
+        self._sync_weather()
         self._waypoints_action.setChecked(bool(display.get('aviation_waypoints', False)))
         self._follow_action.setChecked(bool(display.get('follow_selected', False)))
         if paths_on:
@@ -1356,9 +1364,20 @@ class OmniRadarWindow(QMainWindow):
             on_saved=saved,
         )
 
-    def _toggle_weather_card(self, enabled: bool):
+    def _sync_weather(self) -> None:
+        mode = self.traffic.currentData()
+        sea = mode == 'sea' or (mode == 'both' and self.map.marine_button.isChecked())
+        label = 'Show or hide ' + ('received AIS weather and tides' if sea else 'airport weather card')
+        self.map.weather_button.setAccessibleName(label)
+        self.map.weather_button.setToolTip(label)
+        visible = self._weather_action.isChecked()
+        self.weather_card.setVisible(visible and not sea)
+        self.marine_weather_card.setVisible(visible and sea)
+        self.map.refresh_overlays()
+
+    def _toggle_weather_card(self, enabled: bool) -> None:
         flag = bool(enabled)
-        def saved():
+        def saved() -> None:
             if self.feature_model:
                 self.feature_preferences.display_weather_card.setChecked(flag)
         self._save_display_change(

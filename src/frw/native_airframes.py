@@ -702,9 +702,10 @@ class AirframesDialog(QDialog):
             "Optional · blank keeps the securely saved key" if settings.get("has_api_key")
             else "Optional · public lookups may work without a key"
         )
-        self.key_state.setText("An Airframes API key is saved securely." if settings.get("has_api_key")
-                               else "No API key saved. Public lookups may work anonymously; account-specific data or entitlements may require a key.")
-        self.remove_key.setEnabled(bool(settings.get("has_api_key")))
+        key_status = ("An Airframes API key is saved securely." if settings.get("has_api_key")
+                      else "No API key saved. Public lookups may work anonymously; account-specific data or entitlements may require a key.")
+        self.key_state.setText(settings.get("settings_error") or key_status)
+        self.remove_key.setEnabled(bool(settings.get("has_api_key") or settings.get("settings_error")))
         status = result["status"] if isinstance(result.get("status"), dict) else {}
         profiles = status.get("profiles") if isinstance(status.get("profiles"), list) else []
         self._render_profiles(profiles)

@@ -1,8 +1,9 @@
 """Explicit mappings from the supplied Pi feeder's user configuration."""
 import copy, shlex
+from typing import Any
 from .config import ConfigError, PI24_DECODERS, parse_ini, parse_pi24_ini, format_ini, pi24_profile_values, validate
 
-def import_ini(text, current):
+def import_ini(text: str, current: dict[str, Any]) -> tuple[dict[str, Any], str | None, list[str]]:
     source = parse_ini(text); c = copy.deepcopy(current); warnings = []
     if any(k.casefold() == 'fr24key' and k != 'fr24key' for k in source):
         raise ConfigError('Use the lowercase fr24key field for the protected sharing key.')
@@ -67,7 +68,7 @@ def import_ini(text, current):
     for k in source.keys()-known: warnings.append('Preserved but not applied: '+k)
     return validate(c), source.get('fr24key'), warnings
 
-def export_ini(c):
+def export_ini(c: dict[str, Any]) -> str:
     values = dict(c['original'])
     reverse = {'usb':'dvbt','beast-tcp':'beast-tcp','avr-tcp':'avr-tcp','beast-serial':'beast','avr-serial':'avr','sbs-tcp':'sbs1tcp','iq-file':'dvbt'}
     values.update(receiver=reverse[c['receiver']], raw='yes' if c['raw'] else 'no', bs='yes' if c['bs'] else 'no',
@@ -80,5 +81,5 @@ def export_ini(c):
     values.pop('fr24key',None)
     return '# Sharing key intentionally excluded. Windows settings.json is the full app configuration.\n'+format_ini(values)
 
-def export_pi24_profile(config):
+def export_pi24_profile(config: dict[str, Any]) -> str:
     return '# Pi24 direct-USB profile, not the active Windows feeder INI. Sharing key omitted.\n'+format_ini(pi24_profile_values(config))

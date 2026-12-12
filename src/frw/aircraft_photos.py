@@ -2,17 +2,33 @@
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
+from collections.abc import Callable, Mapping
+from copy import deepcopy
 import html
 from html.parser import HTMLParser
+from http.client import HTTPException, HTTPResponse
 import json
 import re
 import threading
 import time
-from collections import OrderedDict
-from urllib.error import HTTPError, URLError
+from typing import Literal, TypedDict, cast
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 from . import __version__, PROJECT_URL
+from .api_data_providers import _NoRedirectHandler, read_limited
+
+
+class PhotoResult(TypedDict):
+    state: Literal['ready', 'empty', 'error']
+    photos: list[dict[str, str]]
+    error_code: str | None
+    message: str
+    retry_after: int | None
+
+
+PhotoOpener = Callable[[Request, float], HTTPResponse]
 
 
 _API = "https://commons.wikimedia.org/w/api.php"
@@ -24,25 +40,28 @@ _MAX_WIDTH = 4096
 _MAX_HEIGHT = 3072
 _MAX_PIXELS = 8_000_000
 _USER_AGENT = f"OmniRadar/{__version__} ({PROJECT_URL}; user-triggered aircraft photo lookup)"
-_CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+_CACHE: OrderedDict[str, tuple[float, PhotoResult]] = OrderedDict()
 _CACHE_LOCK = threading.Lock()
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
-        return None
+def _request(request: Request, timeout: float) -> HTTPResponse:
+    return cast(HTTPResponse, build_opener(_NoRedirectHandler()).open(request, timeout=timeout))
 
 
-def _request(request: Request, timeout: float):
-    return build_opener(_NoRedirect()).open(request, timeout=timeout)
-
-
-def _error(code: str, message: str, retry_after: int | None = None) -> dict:
+def _error(code: str, message: str, retry_after: int | None = None) -> PhotoResult:
     return {"state": "error", "photos": [], "error_code": code,
             "message": message, "retry_after": retry_after}
 
 
-def _clean(value, maximum=500) -> str:
+def _rate_limited(error: HTTPError) -> PhotoResult:
+    retry = error.headers.get("Retry-After", "").strip() if error.headers else ""
+    seconds = None
+    if retry.isascii() and retry.isdigit():
+        seconds = min(3600, int(retry.lstrip("0")[:5] or "0"))
+    return _error("rate_limited", "Wikimedia Commons asked the app to wait before another photo lookup.", seconds)
+
+
+def _clean(value: object, maximum: int = 500) -> str:
     if not isinstance(value, str):
         return ""
     plain = re.sub(r"<[^>]*>", " ", value)
@@ -50,22 +69,22 @@ def _clean(value, maximum=500) -> str:
 
 
 class _FirstLink(HTMLParser):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.href = ""
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "a" and not self.href:
-            self.href = dict(attrs).get("href", "")
+            self.href = dict(attrs).get("href") or ""
 
 
-def _safe_https_url(value, hosts, path_prefix=None):
-    if not isinstance(value, str) or len(value) > 2048:
+def _safe_https_url(value: object, hosts: set[str], path_prefix: str | None = None) -> str:
+    if not isinstance(value, str) or len(value) > 2048 or any(char.isspace() or ord(char) < 32 for char in value):
         return ""
     try:
         parsed = urlsplit(value)
         if (parsed.scheme != "https" or parsed.hostname not in hosts or
-                parsed.username or parsed.password or parsed.port not in (None, 443)):
+                parsed.username is not None or parsed.password is not None or parsed.port not in (None, 443)):
             return ""
         if path_prefix and not parsed.path.startswith(path_prefix):
             return ""
@@ -100,7 +119,7 @@ def _ambiguous_slash_reference(text: str, registration: str) -> bool:
     return re.search(rf"(?i)(?<![A-Z0-9]){re.escape(registration)}/[A-Z0-9]", text) is not None
 
 
-def _licensed(metadata: dict) -> tuple[str, str]:
+def _licensed(metadata: Mapping[str, object]) -> tuple[str, str]:
     name_field = metadata.get("LicenseShortName")
     url_field = metadata.get("LicenseUrl")
     short_name = _clean(name_field.get("value") if isinstance(name_field, dict) else "", 100)
@@ -149,18 +168,7 @@ def _image_dimensions(data: bytes, media_type: str) -> tuple[int, int] | None:
     return None
 
 
-def _read_limited(response, limit: int) -> bytes:
-    length = response.headers.get("Content-Length")
-    if length:
-        if not length.isdigit() or int(length) > limit:
-            raise ValueError("response has invalid or excessive content length")
-    content = response.read(limit + 1)
-    if len(content) > limit:
-        raise ValueError("response exceeds size limit")
-    return content
-
-
-def _response_data(data: bytes, registration: str, opener) -> dict:
+def _response_data(data: bytes, registration: str, opener: PhotoOpener) -> PhotoResult:
     try:
         payload = json.loads(data.decode("utf-8"))
         if not isinstance(payload, dict):
@@ -171,7 +179,7 @@ def _response_data(data: bytes, registration: str, opener) -> dict:
         if not isinstance(query, dict) or not isinstance(query.get("pages"), dict):
             raise ValueError
         pages = query["pages"]
-    except (UnicodeError, ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, RecursionError):
         return _error("invalid_response", "Wikimedia Commons returned an unreadable photo response.")
 
     photos: list[dict[str, str]] = []
@@ -180,8 +188,8 @@ def _response_data(data: bytes, registration: str, opener) -> dict:
     candidates.sort(key=lambda item: item.get("index", 10_000) if isinstance(item.get("index", 10_000), int) else 10_000)
     thumbnail_attempts = 0
     for page in candidates:
-        if len(photos) >= 3 or not isinstance(page, dict):
-            continue
+        if thumbnail_attempts >= 3:
+            break
         if page.get("ns") != 6 or not isinstance(page.get("title"), str):
             continue
         info_list = page.get("imageinfo")
@@ -192,9 +200,10 @@ def _response_data(data: bytes, registration: str, opener) -> dict:
         if not isinstance(metadata, dict):
             continue
 
-        def meta_value(key, fields=metadata):
+        def meta_value(key: str, fields: Mapping[str, object] = metadata) -> str:
             item = fields.get(key)
-            return item.get("value") if isinstance(item, dict) else ""
+            value = item.get("value") if isinstance(item, dict) else None
+            return value if isinstance(value, str) else ""
 
         title = _clean(page["title"], 240)
         description = _clean(meta_value("ImageDescription"), 700)
@@ -218,8 +227,6 @@ def _response_data(data: bytes, registration: str, opener) -> dict:
         if extension not in {"jpg", "jpeg", "png"}:
             continue
 
-        if thumbnail_attempts >= 3:
-            continue
         thumbnail_attempts += 1
 
         request = Request(image_url, headers={"User-Agent": _USER_AGENT, "Accept": "image/jpeg,image/png"})
@@ -228,17 +235,15 @@ def _response_data(data: bytes, registration: str, opener) -> dict:
                 content_type = response.headers.get_content_type().casefold()
                 if content_type not in {"image/jpeg", "image/png"}:
                     continue
-                image_bytes = _read_limited(response, _IMAGE_LIMIT)
+                image_bytes = read_limited(response, _IMAGE_LIMIT)
         except HTTPError as error:
-            if error.code == 429:
-                retry = error.headers.get("Retry-After", "")
-                retry_after = min(3600, int(retry)) if retry.isdigit() else None
-                return _error("rate_limited", "Wikimedia Commons asked the app to wait before looking up another photo.",
-                              retry_after)
-            if error.code >= 500:
-                thumbnail_failures = True
+            with error:
+                if error.code == 429:
+                    return _rate_limited(error)
+                if error.code >= 500:
+                    thumbnail_failures = True
             continue
-        except (URLError, TimeoutError, OSError, ValueError):
+        except (HTTPException, OSError, ValueError):
             thumbnail_failures = True
             continue
 
@@ -283,7 +288,8 @@ def _response_data(data: bytes, registration: str, opener) -> dict:
             "retry_after": None}
 
 
-def lookup_aircraft_photos(registration: str, *, opener=None, now=None) -> dict:
+def lookup_aircraft_photos(registration: str, *, opener: PhotoOpener | None = None,
+                           now: float | None = None) -> PhotoResult:
     """Return transient, credited photos for one explicitly selected aircraft.
 
     Run this function in a worker. Only the aircraft registration is sent to
@@ -300,11 +306,10 @@ def lookup_aircraft_photos(registration: str, *, opener=None, now=None) -> dict:
             if current - created >= _CACHE_SECONDS:
                 _CACHE.pop(key, None)
         cached = _CACHE.get(cache_key)
-        if cached and current - cached[0] < _CACHE_SECONDS:
-            _CACHE.move_to_end(cache_key)
-            return json.loads(json.dumps(cached[1]))
         if cached:
-            _CACHE.pop(cache_key, None)
+            _CACHE.move_to_end(cache_key)
+    if cached:
+        return deepcopy(cached[1])
 
     query = urlencode({
         "action": "query", "format": "json", "generator": "search",
@@ -321,16 +326,14 @@ def lookup_aircraft_photos(registration: str, *, opener=None, now=None) -> dict:
         with opener(request, 8) as response:
             if response.headers.get_content_type().casefold() != "application/json":
                 return _error("invalid_response", "Wikimedia Commons returned an unexpected photo response.")
-            data = _read_limited(response, _API_LIMIT)
+            data = read_limited(response, _API_LIMIT)
         result = _response_data(data, registration, opener)
     except HTTPError as error:
-        if error.code == 429:
-            retry = error.headers.get("Retry-After", "")
-            retry_after = min(3600, int(retry)) if retry.isdigit() else None
-            return _error("rate_limited", "Wikimedia Commons asked the app to wait before another photo lookup.",
-                          retry_after)
-        return _error("unavailable", f"Wikimedia Commons could not complete the photo lookup (HTTP {error.code}).")
-    except (URLError, TimeoutError, OSError):
+        with error:
+            if error.code == 429:
+                return _rate_limited(error)
+            return _error("unavailable", f"Wikimedia Commons could not complete the photo lookup (HTTP {error.code}).")
+    except (HTTPException, OSError):
         return _error("unavailable", "Wikimedia Commons could not be reached. Try again later.")
     except (ValueError, TypeError):
         return _error("invalid_response", "Wikimedia Commons returned an unreadable photo response.")
@@ -341,4 +344,4 @@ def lookup_aircraft_photos(registration: str, *, opener=None, now=None) -> dict:
             _CACHE.move_to_end(cache_key)
             while len(_CACHE) > _CACHE_LIMIT:
                 _CACHE.popitem(last=False)
-    return json.loads(json.dumps(result))
+    return deepcopy(result)

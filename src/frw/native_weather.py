@@ -1,23 +1,28 @@
-"""Bottom-right airport Weather card using public METAR observations or local QNH."""
+"""Bottom-right airport METAR and locally received AIS weather cards."""
 from __future__ import annotations
 
 import datetime as dt
-import json
+from collections.abc import Mapping, Sequence
+from http.client import HTTPException
 import math
 import re
 import threading
-import urllib.error
+import time
+from typing import Any
+from urllib.error import HTTPError
 import urllib.request
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPaintEvent, QPen, QShowEvent
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from . import __version__
+from .api_data_providers import _NoRedirectHandler, read_provider_json
 
 _ICAO_RE = re.compile(r'^[A-Z0-9]{4}$')
+METAR_REFRESH_SECONDS = 600
 
 _COMPASS_8 = (
     ('N', 'North'),
@@ -31,27 +36,37 @@ _COMPASS_8 = (
 )
 
 
-def wind_to_compass(degrees: float | int | None) -> tuple[str, str]:
-    """Convert meteorological wind-from degrees into (8-point code, spoken name)."""
-    if degrees is None or isinstance(degrees, bool):
-        return '', ''
+def _measurement(value: object, minimum: float, maximum: float) -> float | None:
+    if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+        return None
     try:
-        deg = float(degrees)
-    except (TypeError, ValueError):
-        return '', ''
-    if not math.isfinite(deg):
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if minimum <= number <= maximum else None
+
+
+def wind_to_compass(degrees: object) -> tuple[str, str]:
+    """Convert meteorological wind-from degrees into (8-point code, spoken name)."""
+    deg = _measurement(degrees, 0, 360)
+    if deg is None:
         return '', ''
     idx = int(((deg % 360.0) + 22.5) // 45.0) % 8
     return _COMPASS_8[idx]
 
 
-def parse_metar_record(raw: dict, units: str = 'aviation') -> dict:
+def parse_metar_record(raw: Mapping[str, object], units: str = 'aviation') -> dict[str, str]:
     """Parse one AviationWeather.gov JSON METAR record into display-ready weather fields."""
     if not isinstance(raw, dict):
         return {}
     icao = str(raw.get('icaoId') or '').strip().upper()
     wx = str(raw.get('wxString') or '').upper()
-    cover = str(raw.get('cover') or '').upper()
+    cover = str(raw.get('cover') or '').strip().upper()
+    layers = raw.get('clouds')
+    if not cover and isinstance(layers, list):
+        covers = {str(layer.get('cover', '')).upper() for layer in layers if isinstance(layer, dict)}
+        cover = next((key for key in ('OVC', 'BKN', 'SCT', 'FEW', 'CLR', 'SKC', 'CAVOK', 'NCD', 'NSC')
+                      if key in covers), '')
 
     if any(tok in wx for tok in ('TS', 'SQ', 'FC')):
         condition, icon = 'Thunderstorm', 'storm'
@@ -67,65 +82,54 @@ def parse_metar_record(raw: dict, units: str = 'aviation') -> dict:
         condition, icon = 'Mostly cloudy', 'cloudy'
     elif cover in ('SCT', 'FEW'):
         condition, icon = 'Partly cloudy', 'partly'
-    elif cover in ('CLR', 'SKC', 'CAVOK', 'NCD', 'NSC') or not cover:
+    elif cover in ('CLR', 'SKC', 'CAVOK', 'NCD', 'NSC'):
         condition, icon = 'Clear', 'sun'
     else:
-        condition, icon = cover.title(), 'partly'
+        condition, icon = 'Sky unavailable', ''
 
     wdir = raw.get('wdir')
-    wspd = raw.get('wspd')
-    wgst = raw.get('wgst')
+    wspd = _measurement(raw.get('wspd'), 0, 999)
+    wgst = _measurement(raw.get('wgst'), 0, 999)
     wind_code = ''
     if wspd in (0, 0.0) and wdir in (0, 0.0, None, ''):
         wind_text = 'Calm winds'
     elif str(wdir).upper() == 'VRB':
-        wind_text = f'Variable winds @ {int(round(float(wspd)))} kt' if wspd is not None else 'Variable winds'
+        wind_text = f'Variable winds @ {round(wspd)} kt' if wspd is not None else 'Variable winds'
     else:
         wind_code, wind_name = wind_to_compass(wdir)
         if wind_name and wspd is not None:
-            wind_text = f'{wind_name} winds @ {int(round(float(wspd)))} kt'
+            wind_text = f'{wind_name} winds @ {round(wspd)} kt'
         elif wspd is not None:
-            wind_text = f'Winds @ {int(round(float(wspd)))} kt'
+            wind_text = f'Winds @ {round(wspd)} kt'
         elif wind_name:
             wind_text = f'{wind_name} winds'
         else:
             wind_text = 'Wind unavailable'
-    if wgst is not None and not isinstance(wgst, bool):
+    if wgst is not None and round(wgst) > 0:
+        wind_text += f' (gust {round(wgst)} kt)'
+
+    obs_time = _measurement(raw.get('obsTime'), 0, 253402300799)
+    obs_text = '—'
+    if obs_time is not None:
         try:
-            g = int(round(float(wgst)))
-            if g > 0:
-                wind_text += f' (gust {g} kt)'
-        except (TypeError, ValueError):
+            local_dt = dt.datetime.fromtimestamp(obs_time).astimezone()
+            obs_text = local_dt.strftime('%I:%M %p').lstrip('0')
+        except (ValueError, OverflowError, OSError):
             pass
 
-    obs_time = raw.get('obsTime')
-    obs_text = '—'
-    if isinstance(obs_time, (int, float)) and not isinstance(obs_time, bool) and math.isfinite(obs_time):
-        local_dt = dt.datetime.fromtimestamp(obs_time).astimezone()
-        obs_text = local_dt.strftime('%I:%M %p').lstrip('0')
+    temp = _measurement(raw.get('temp'), -150, 100)
+    temp_text = f'{temp:g} °C' if temp is not None else '—'
 
-    temp = raw.get('temp')
-    temp_text = f'{temp:g} °C' if isinstance(temp, (int, float)) and not isinstance(temp, bool) and math.isfinite(temp) else '—'
-
-    altim = raw.get('altim')
-    pressure_text = f'{round(float(altim))} hPa' if isinstance(altim, (int, float)) and not isinstance(altim, bool) and math.isfinite(altim) else '—'
+    altim = _measurement(raw.get('altim'), 100, 1200)
+    pressure_text = f'{round(altim)} hPa' if altim is not None else '—'
 
     vis_raw = raw.get('visib')
+    plus = isinstance(vis_raw, str) and vis_raw.strip().endswith('+')
+    miles = _measurement(vis_raw.strip().removesuffix('+') if isinstance(vis_raw, str) else vis_raw, 0, 999)
     vis_text = '—'
-    if vis_raw is not None and str(vis_raw).strip():
-        s = str(vis_raw).strip()
-        plus = s.endswith('+')
-        num_str = s.rstrip('+')
-        try:
-            miles = float(num_str)
-            if units == 'metric':
-                km = round(miles * 1.60934)
-                vis_text = f'{km}+ km' if plus else f'{km} km'
-            else:
-                v_fmt = f'{miles:g}'
-                vis_text = f'{v_fmt}+ mi' if plus else f'{v_fmt} mi'
-        except ValueError:
-            vis_text = s
+    if miles is not None:
+        magnitude = str(round(miles * 1.60934)) if units == 'metric' else f'{miles:g}'
+        vis_text = magnitude + ('+' if plus else '') + (' km' if units == 'metric' else ' mi')
 
     return {
         'icao': icao,
@@ -142,12 +146,7 @@ def parse_metar_record(raw: dict, units: str = 'aviation') -> dict:
     }
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, message, headers, new_url):
-        return None
-
-
-def fetch_metar_json(icao: str) -> dict | None:
+def fetch_metar_json(icao: str) -> dict[str, object] | None:
     """Fetch latest public METAR for one 4-letter ICAO airport code (no coords sent)."""
     code = str(icao or '').strip().upper()
     if not _ICAO_RE.fullmatch(code):
@@ -160,28 +159,35 @@ def fetch_metar_json(icao: str) -> dict | None:
             'User-Agent': f'OmniRadar-Windows/{__version__} (airport METAR weather)',
         },
     )
-    opener = urllib.request.build_opener(_NoRedirect())
-    with opener.open(req, timeout=10) as resp:
-        body = resp.read(262144)
-    rows = json.loads(body.decode('utf-8', errors='replace'))
-    if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-        return rows[0]
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    try:
+        with opener.open(req, timeout=10) as resp:
+            if resp.status == 204:
+                return None
+            rows = read_provider_json(resp, 262144)
+    except HTTPError as error:
+        error.close()
+        raise
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, dict) and str(row.get('icaoId', '')).strip().upper() == code:
+                return row
     return None
 
 
 class _WeatherIcon(QWidget):
     """Crisp custom-painted sky condition tile (no external image downloads)."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._kind = 'sun'
         self.setFixedSize(56, 56)
 
-    def set_kind(self, kind: str):
+    def set_kind(self, kind: str) -> None:
         self._kind = kind or 'sun'
         self.update()
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(1, 1, self.width() - 2, self.height() - 2)
@@ -249,20 +255,37 @@ class _FetchBridge(QObject):
     finished = Signal(str, object, str)
 
 
-class WeatherCard(QFrame):
+class WeatherOverlay(QScrollArea):
+    def __init__(self, width: int, parent: QWidget | None) -> None:
+        super().__init__(parent)
+        self.preferred_width = width
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.content = QFrame()
+        self.content.setObjectName('overlayPanel')
+        self.body = QVBoxLayout(self.content)
+        self.setWidget(self.content)
+
+    def fit_card(self, width: int, height: int) -> None:
+        width = max(1, min(width, self.preferred_width))
+        natural = max(self.body.totalHeightForWidth(width), self.content.minimumSizeHint().height())
+        self.resize(width, max(1, min(height, natural)))
+
+
+class WeatherCard(WeatherOverlay):
     """Compact bottom-right airport Weather overlay card with one-click wind-flow link."""
 
     closeRequested = Signal()
     windFlowRequested = Signal(str, str)
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName('overlayPanel')
-        self.setFixedWidth(284)
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(284, parent)
+        self.setAccessibleName('Airport weather')
         self._units = 'aviation'
-        self._airports: list[dict] = []
+        self._airports: list[dict[str, str]] = []
         self._current_icao = ''
-        self._raw_cache: dict[str, dict] = {}
+        self._raw_cache: dict[str, dict[str, object]] = {}
+        self._last_request: dict[str, float] = {}
         self._current_wind_code = ''
         self._inflight = False
         self._closed = False
@@ -270,7 +293,7 @@ class WeatherCard(QFrame):
         self._bridge = _FetchBridge(self)
         self._bridge.finished.connect(self._on_fetch_done)
 
-        layout = QVBoxLayout(self)
+        layout = self.body
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(6)
 
@@ -305,6 +328,7 @@ class WeatherCard(QFrame):
         summary_col.setSpacing(2)
         self.condition_label = QLabel('Waiting for weather…')
         self.condition_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.condition_label.setWordWrap(True)
         font = QFont(self.condition_label.font())
         font.setBold(True)
         self.condition_label.setFont(font)
@@ -316,6 +340,7 @@ class WeatherCard(QFrame):
         summary_col.addStretch(1)
         top.addLayout(summary_col, 1)
         self.icon_widget = _WeatherIcon(self)
+        self.icon_widget.hide()
         top.addWidget(self.icon_widget, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(top)
 
@@ -361,19 +386,24 @@ class WeatherCard(QFrame):
         layout.addWidget(self.note_label)
 
         self._timer = QTimer(self)
-        self._timer.setInterval(600_000)  # 10 minutes
-        self._timer.timeout.connect(lambda: self.isVisible() and self.refresh(force=False))
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.setInterval(METAR_REFRESH_SECONDS * 1000)
+        self._timer.timeout.connect(self._refresh_visible)
         self._timer.start()
 
-    def set_units(self, units: str):
+    def _refresh_visible(self) -> None:
+        if self.isVisible():
+            self.refresh()
+
+    def set_units(self, units: str) -> None:
         self._units = 'metric' if units == 'metric' else 'aviation'
         if self._current_icao in self._raw_cache:
             self._render_parsed(parse_metar_record(self._raw_cache[self._current_icao], self._units))
 
-    def set_playback(self, playback: bool):
+    def set_playback(self, playback: bool) -> None:
         self._playback = bool(playback)
 
-    def set_airports(self, airports: list[dict]):
+    def set_airports(self, airports: Sequence[Mapping[str, object]]) -> None:
         """Update selectable ICAO airports for METAR weather."""
         candidates = []
         seen = set()
@@ -382,14 +412,16 @@ class WeatherCard(QFrame):
             if _ICAO_RE.fullmatch(code) and code not in seen:
                 seen.add(code)
                 candidates.append({'code': code, 'name': str(apt.get('name') or code)})
-        if candidates == self._airports:
+        if candidates and candidates == self._airports:
             return
         previous = self._current_icao
         self._airports = candidates
         self.airport_combo.blockSignals(True)
         self.airport_combo.clear()
-        for apt in candidates:
-            self.airport_combo.addItem(apt['code'], apt['code'])
+        for candidate in candidates:
+            self.airport_combo.addItem(candidate['code'], candidate['code'])
+        self._raw_cache = {code: raw for code, raw in self._raw_cache.items() if code in seen}
+        self._last_request = {code: tick for code, tick in self._last_request.items() if code in seen}
         if previous and previous in seen:
             self.airport_combo.setCurrentIndex(self.airport_combo.findData(previous))
             self._current_icao = previous
@@ -401,51 +433,62 @@ class WeatherCard(QFrame):
             self._current_icao = ''
         self.airport_combo.blockSignals(False)
         self.airport_combo.setVisible(bool(candidates))
-        if not candidates:
-            self._render_empty('Add an airport to view METAR weather')
-        elif self.isVisible():
-            self.refresh(force=False)
+        self._airport_changed()
 
-    def select_airport(self, code: str):
+    def select_airport(self, code: str) -> None:
         code = str(code or '').strip().upper()
         idx = self.airport_combo.findData(code)
         if idx >= 0 and idx != self.airport_combo.currentIndex():
             self.airport_combo.setCurrentIndex(idx)
 
-    def _airport_changed(self):
+    def _airport_changed(self) -> None:
         code = self.airport_combo.currentData() or ''
         self._current_icao = str(code).upper()
+        self.note_label.hide()
+        self.refresh_button.setEnabled(bool(code) and not self._inflight)
         if self._current_icao in self._raw_cache:
             self._render_parsed(parse_metar_record(self._raw_cache[self._current_icao], self._units))
+        else:
+            self._render_empty(f'Waiting for {code}…' if code else 'Add an airport to view METAR weather')
         if self._current_icao and self.isVisible():
             self.refresh(force=False)
 
-    def showEvent(self, event):
+    def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        if self._current_icao and self._current_icao not in self._raw_cache:
+        if self._current_icao:
             self.refresh(force=False)
 
-    def refresh(self, *, force: bool = False):
+    def refresh(self, *, force: bool = False) -> None:
         if self._closed or self._inflight or not self._current_icao:
             return
         if self._playback and not force:
             return
+        code = self._current_icao
+        now = time.monotonic()
+        if not force and code in self._last_request:
+            remaining = METAR_REFRESH_SECONDS - (now - self._last_request[code])
+            if remaining > 0:
+                self._timer.start(math.ceil(remaining * 1000))
+                if code not in self._raw_cache:
+                    self._render_empty('Weather unavailable · retry pending')
+                return
         # Never perform unsolicited external HTTP calls in offscreen unit tests.
         app = QApplication.instance()
         if not force and isinstance(app, QApplication) and app.platformName() == 'offscreen':
             return
-        code = self._current_icao
+        self._last_request[code] = now
+        self._timer.start(METAR_REFRESH_SECONDS * 1000)
         self._inflight = True
         self.refresh_button.setEnabled(False)
         if code not in self._raw_cache:
             self.condition_label.setText(f'Loading {code}…')
             self.wind_label.setText('Fetching public METAR')
 
-        def worker():
+        def worker() -> None:
             try:
                 raw = self._fetch_metar(code)
                 err = '' if raw is not None else f'No METAR reported for {code}'
-            except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+            except (HTTPException, OSError, ValueError, RecursionError, OverflowError):
                 raw = None
                 err = 'Weather offline or unavailable'
             if not self._closed:
@@ -453,15 +496,18 @@ class WeatherCard(QFrame):
 
         threading.Thread(target=worker, daemon=True, name='airport-weather').start()
 
-    def _fetch_metar(self, code: str) -> dict | None:
+    def _fetch_metar(self, code: str) -> dict[str, object] | None:
         return fetch_metar_json(code)
 
-    def _on_fetch_done(self, code: str, raw, error: str):
+    def _on_fetch_done(self, code: str, raw: object, error: str) -> None:
         self._inflight = False
-        self.refresh_button.setEnabled(True)
-        if self._closed or code != self._current_icao:
+        if self._closed:
             return
-        if isinstance(raw, dict):
+        self.refresh_button.setEnabled(bool(self._current_icao))
+        if code != self._current_icao:
+            self._refresh_visible()
+            return
+        if isinstance(raw, dict) and str(raw.get('icaoId', '')).strip().upper() == code:
             self._raw_cache[code] = raw
             self._render_parsed(parse_metar_record(raw, self._units))
             self.note_label.hide()
@@ -469,10 +515,12 @@ class WeatherCard(QFrame):
             if code not in self._raw_cache:
                 self._render_empty(error or 'Weather unavailable')
             else:
-                self.note_label.setText(error or 'Refresh failed · showing cached METAR')
+                self.note_label.setText((error or 'Refresh failed') + ' · showing cached METAR')
                 self.note_label.show()
 
-    def _render_empty(self, message: str):
+    def _render_empty(self, message: str) -> None:
+        self.note_label.hide()
+        self.icon_widget.hide()
         self.condition_label.setText(message)
         self.wind_label.setText('—')
         self._current_wind_code = ''
@@ -481,9 +529,10 @@ class WeatherCard(QFrame):
             lbl.setText('—')
         self.setToolTip(message)
 
-    def _render_parsed(self, parsed: dict):
+    def _render_parsed(self, parsed: Mapping[str, str]) -> None:
         self.condition_label.setText(parsed.get('condition') or '—')
         self.wind_label.setText(parsed.get('wind_text') or '—')
+        self.icon_widget.setVisible(bool(parsed.get('icon')))
         self.icon_widget.set_kind(parsed.get('icon') or 'sun')
         for key, lbl in self.value_labels.items():
             lbl.setText(parsed.get(key) or '—')
@@ -496,10 +545,69 @@ class WeatherCard(QFrame):
         raw_ob = parsed.get('raw_ob') or ''
         self.setToolTip(f"{parsed.get('name', self._current_icao)}\n{raw_ob}\nSource: NOAA AviationWeather.gov METAR".strip())
 
-    def _emit_wind_flow(self):
+    def _emit_wind_flow(self) -> None:
         if self._current_icao and self._current_wind_code:
             self.windFlowRequested.emit(self._current_icao, self._current_wind_code)
 
-    def finish(self):
+    def finish(self) -> None:
         self._closed = True
         self._timer.stop()
+
+
+class MarineWeatherCard(WeatherOverlay):
+    closeRequested = Signal()
+    messagesRequested = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(294, parent)
+        self.setAccessibleName('Last received AIS weather')
+        layout = self.body
+        layout.setContentsMargins(12, 8, 12, 10)
+        layout.setSpacing(5)
+        header = QHBoxLayout()
+        self.title = QLabel('Marine weather')
+        self.title.setObjectName('panelTitle')
+        self.close_button = QPushButton('×')
+        self.close_button.setAccessibleName('Hide marine weather card')
+        self.close_button.setFixedSize(44, 44)
+        self.close_button.clicked.connect(self.closeRequested.emit)
+        header.addWidget(self.title, 1)
+        header.addWidget(self.close_button)
+        layout.addLayout(header)
+        self.source = QLabel()
+        self.summary = QLabel()
+        self.received = QLabel()
+        for label in (self.title, self.source, self.summary, self.received):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            if label is not self.title:
+                layout.addWidget(label)
+        self.messages = QPushButton('Shipping messages')
+        self.messages.setAccessibleName('Shipping messages')
+        self.messages.setMinimumHeight(44)
+        self.messages.clicked.connect(self.messagesRequested.emit)
+        layout.addWidget(self.messages)
+        self.set_feed({})
+
+    def fit_card(self, width: int, height: int) -> None:
+        self.messages.setText('Messages' if width < 205 else 'Shipping messages')
+        super().fit_card(width, height)
+
+    def set_feed(self, feed: Mapping[str, Any]) -> None:
+        card = feed.get('weather_card') if not feed.get('error') else None
+        if card:
+            source = f"MMSI {card['mmsi']} · AIS {card['channel']}".strip()
+            if not card['connected']:
+                source += ' · Disconnected'
+            received = f"Received {card['received_utc']} UTC"
+            title, text = card['title'], card['summary']
+        else:
+            title, source, received = 'Marine weather', '', ''
+            text = feed.get('error') or ('Waiting for an AIS weather or tide report.' if feed.get('active')
+                                         else 'Connect an AIS source to receive marine weather and tides.')
+        self.title.setText(title)
+        self.source.setText(source)
+        self.summary.setText(text)
+        self.received.setText(received)
+        self.source.setVisible(bool(source))
+        self.received.setVisible(bool(received))

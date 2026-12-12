@@ -418,6 +418,40 @@ const OmniConsole = (() => {
     });
   }
 
+  function weatherCard(openMessages) {
+    const toggle = byId('sea-wx'), card = byId('sea-weather'), close = byId('sea-wx-close');
+    function expand(visible) {
+      card.hidden = !visible;
+      toggle.setAttribute('aria-expanded', String(visible));
+      (visible ? close : toggle).focus({preventScroll:true});
+    }
+    toggle.onclick = () => expand(card.hidden);
+    close.onclick = () => expand(false);
+    card.onkeydown = event => {
+      if (event.key === 'Escape') { event.stopPropagation(); expand(false); }
+    };
+    byId('sea-wx-messages').onclick = () => { expand(false); openMessages(); };
+    function write(field, text) {
+      const label = byId('sea-weather-' + field);
+      if (label.textContent !== text) label.textContent = text;
+    }
+    return (traffic, feed) => {
+      toggle.hidden = traffic === 'air';
+      if (toggle.hidden) {
+        if (card.contains(document.activeElement)) byId('traffic-mode').focus();
+        toggle.setAttribute('aria-expanded', 'false');
+        card.hidden = true;
+      }
+      const report = !feed.error && feed.weather_card;
+      const waiting = feed.active ? 'Waiting for an AIS weather or tide report.' :
+        'Connect an AIS source to receive marine weather and tides.';
+      write('title', report?.title || 'Marine weather');
+      write('summary', feed.error || report?.summary || waiting);
+      write('source', report ? `MMSI ${report.mmsi} · AIS ${report.channel}`.trim() + (report.connected ? '' : ' · Disconnected') : '');
+      write('received', report ? `Received ${report.received_utc} UTC` : '');
+    };
+  }
+
   function mount({api, navigate, map, reading, stopped}) {
     const traffic = byId('traffic-mode');
     const popup = new URLSearchParams(location.search).get('workspace');
@@ -451,7 +485,11 @@ const OmniConsole = (() => {
       window.showWorkspaceWidget('ships'); ships.highlight(identity);
       window.WorkspaceWindows?.sendTo?.('ships', {type:'omni-highlight', identity});
     }
-    function plot() { map.setShipping(traffic.value, feed.tracks || [], highlight); }
+    const weather = weatherCard(() => show('marine-messages'));
+    function plot() {
+      weather(traffic.value, feed);
+      map.setShipping(traffic.value, feed.tracks || [], highlight);
+    }
     function change() {
       remember('traffic', traffic.value); plot();
       if (traffic.value !== 'air' && !popup) window.showWorkspaceWidget('ships');

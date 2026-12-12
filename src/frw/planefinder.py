@@ -6,17 +6,20 @@ import json
 import math
 import os
 from collections import OrderedDict
+from collections.abc import Callable, Sequence
+from itertools import islice
 import re
 import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from .config import ConfigError, protect
-from .planefinder_transport import PlaneFinderTransportError
+from .planefinder_transport import MAX_RETRY_AFTER_SECONDS, PlaneFinderTransport, PlaneFinderTransportError
 
 
-DEFAULT_SETTINGS = {
+DEFAULT_SETTINGS: dict[str, bool | int] = {
     'enabled': False,
     'receive_metadata': True,
     'interval_seconds': 15,
@@ -36,7 +39,7 @@ class RegistrationPersistenceError(Exception):
     """A code was issued remotely but could not be protected locally."""
 
 
-def _validate_share_code(value):
+def _validate_share_code(value: object) -> str:
     if not isinstance(value, str):
         raise ConfigError('Enter a valid Plane Finder share code.')
     value = value.strip()
@@ -45,7 +48,7 @@ def _validate_share_code(value):
     return value
 
 
-def validate_settings(settings):
+def validate_settings(settings: object) -> dict[str, int | bool]:
     if not isinstance(settings, dict) or set(settings) - set(DEFAULT_SETTINGS) - {'use_metadata'}:
         raise ConfigError('Invalid Plane Finder settings.')
     value = dict(DEFAULT_SETTINGS)
@@ -61,7 +64,7 @@ def validate_settings(settings):
     return value
 
 
-def _normalise_icao(value):
+def _normalise_icao(value: object) -> str | None:
     if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 0xFFFFFF:
         value = f'{value:06X}'
     if not isinstance(value, str):
@@ -70,13 +73,13 @@ def _normalise_icao(value):
     return value if _ICAO.fullmatch(value) else None
 
 
-def _metadata_record(value, received_at):
+def _metadata_record(value: object, received_at: float) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
     icao = _normalise_icao(value.get('icao', value.get('decimal_adshex')))
     if icao is None:
         return None
-    result = {'icao': icao, 'provider': 'Plane Finder',
+    result: dict[str, Any] = {'icao': icao, 'provider': 'Plane Finder',
               'received_at': received_at, 'expires_at': received_at + MAX_METADATA_AGE}
     traffic_source = value.get('traffic_source')
     if type(traffic_source) is int and 0 <= traffic_source <= 255:
@@ -101,8 +104,12 @@ class PlaneFinderService:
     tests never contact Plane Finder.
     """
 
-    def __init__(self, profile_dir, *, transport_factory=None, clock=time.time,
-                 secret_protect=None, secret_unprotect=None, log_event=None):
+    def __init__(self, profile_dir: str | Path, *,
+                 transport_factory: Callable[[str], PlaneFinderTransport] | None = None,
+                 clock: Callable[[], float] = time.time,
+                 secret_protect: Callable[[bytes], bytes] | None = None,
+                 secret_unprotect: Callable[[bytes], bytes] | None = None,
+                 log_event: Callable[[str], None] | None = None) -> None:
         self.profile_dir = Path(profile_dir)
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         self._settings_path = self.profile_dir / 'planefinder-settings.json'
@@ -111,40 +118,40 @@ class PlaneFinderService:
         self._transport_factory = transport_factory
         self._clock = clock
         self._log_event = log_event
-        self._last_delivery_event = None
+        self._last_delivery_event: tuple[str, str | None] | None = None
         self._secret_protect = secret_protect or protect
         self._secret_unprotect = secret_unprotect or (lambda payload: protect(payload, True))
         self._secure_store_available = os.name == 'nt' or (secret_protect is not None and secret_unprotect is not None)
         self._lock = threading.RLock()
-        self._queue = OrderedDict()
-        self._metadata = {}
-        self._worker = None
-        self._worker_cancel = None
+        self._queue: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._metadata: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._worker: threading.Thread | None = None
+        self._worker_cancel: threading.Event | None = None
         self._wake = threading.Event()
         self._receiver_active = False
-        self._receiver_location = None
-        self._receiver_format = None
+        self._receiver_location: tuple[float, float] | None = None
+        self._receiver_format: str | None = None
         self._settings = self._read_settings()
         self._code_unreadable = False
         self._cached_code = self._load_share_code()
         self._state = 'disabled' if not self._settings['enabled'] else 'waiting'
         self._message = 'Plane Finder sharing is disabled.' if not self._settings['enabled'] else 'Waiting for a live receiver.'
         self._sent = 0
-        self._last_sent_at = None
-        self._last_metadata_at = None
+        self._last_sent_at: float | None = None
+        self._last_metadata_at: float | None = None
         self._failures = 0
         self._next_retry = 0.0
-        self._error_cause = None
+        self._error_cause: str | None = None
         self._credentials_rejected = False
         self._can_confirm_station = False
-        self._pending_denial = None
-        self._transport = None
+        self._pending_denial: int | None = None
+        self._transport: PlaneFinderTransport | None = None
         self._generation = 0
         self._registration_in_progress = False
         self._recovery_code = ''
 
     @staticmethod
-    def _write_private(path, payload):
+    def _write_private(path: Path, payload: bytes) -> None:
         descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + '.')
         try:
             with os.fdopen(descriptor, 'wb') as stream:
@@ -153,7 +160,7 @@ class PlaneFinderService:
         finally:
             Path(temporary).unlink(missing_ok=True)
 
-    def _read_settings(self):
+    def _read_settings(self) -> dict[str, int | bool]:
         try:
             value = json.loads(self._settings_path.read_text(encoding='utf-8'))
             return validate_settings(value)
@@ -162,7 +169,7 @@ class PlaneFinderService:
         except (OSError, UnicodeError, ValueError, ConfigError, RecursionError):
             return dict(DEFAULT_SETTINGS)
 
-    def _load_share_code(self):
+    def _load_share_code(self) -> str:
         if not self._secure_store_available:
             return ''
         try:
@@ -174,10 +181,10 @@ class PlaneFinderService:
             self._code_unreadable = True
             return ''
 
-    def _share_code(self):
+    def _share_code(self) -> str:
         return self._cached_code
 
-    def begin_code_registration(self):
+    def begin_code_registration(self) -> None:
         """Reserve one explicit code request and validate secure storage first."""
         with self._lock:
             if not self._secure_store_available:
@@ -197,7 +204,7 @@ class PlaneFinderService:
                 self._settings_changed_locked()
             self._registration_in_progress = True
 
-    def store_issued_share_code(self, value):
+    def store_issued_share_code(self, value: str) -> None:
         """Persist the issued code without enabling sharing or replacing a code."""
         value = _validate_share_code(value)
         with self._lock:
@@ -217,19 +224,19 @@ class PlaneFinderService:
             self._cached_code = value
             self._recovery_code = ''
 
-    def copy_share_code(self):
+    def copy_share_code(self) -> str:
         with self._lock:
             return self._cached_code or self._recovery_code
 
-    def end_code_registration(self):
+    def end_code_registration(self) -> None:
         with self._lock:
             self._registration_in_progress = False
 
-    def preferences(self):
+    def preferences(self) -> dict[str, int | bool]:
         with self._lock:
             return {**copy.deepcopy(self._settings), 'has_share_code': bool(self._share_code())}
 
-    def status(self):
+    def status(self) -> dict[str, str | int | float | bool | None]:
         with self._lock:
             self._purge_metadata_locked()
             return {
@@ -245,11 +252,11 @@ class PlaneFinderService:
                 'code_unreadable': self._code_unreadable,
             }
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, str | int | float | bool | None]:
         with self._lock:
             return {**self.preferences(), **self.status()}
 
-    def configure(self, settings, share_code=None):
+    def configure(self, settings: dict[str, object], share_code: str | None = None) -> None:
         if not isinstance(settings, dict):
             raise ConfigError('Invalid Plane Finder settings.')
         if share_code is not None:
@@ -290,7 +297,7 @@ class PlaneFinderService:
                 self._code_unreadable = False
             self._settings_changed_locked()
 
-    def _settings_changed_locked(self):
+    def _settings_changed_locked(self) -> None:
         self._generation += 1
         self._metadata.clear()
         self._transport = None
@@ -320,23 +327,28 @@ class PlaneFinderService:
             self._cancel_worker_locked()
             self._state, self._message = 'waiting', 'Waiting for a live receiver.'
 
-    def disconnect(self):
+    def disconnect(self) -> None:
         self.stop()
         self.configure({**DEFAULT_SETTINGS, 'enabled': False}, share_code='')
         with self._lock:
             self._reset_session_metrics_locked()
 
-    def receiver_started(self, receiver_location, receiver_format):
+    def receiver_started(self, receiver_location: object, receiver_format: str) -> bool:
         if receiver_format not in _LIVE_SOURCES:
             with self._lock:
-                self._receiver_active = False
-                self._cancel_worker_locked()
+                self.receiver_stopped()
                 self._state, self._message = 'paused', 'Plane Finder sharing requires a live local receiver.'
             return False
         location = self._valid_location(receiver_location)
         with self._lock:
             already_active = (self._receiver_active and self._receiver_location == location and
                               self._receiver_format == receiver_format)
+            if not already_active:
+                self._generation += 1
+                self._drain_queue()
+                self._transport = None
+                self._metadata.clear()
+                self._reset_session_metrics_locked()
             self._receiver_location = location
             self._receiver_format = receiver_format[:32]
             if self._settings['enabled'] and not self._share_code():
@@ -350,11 +362,6 @@ class PlaneFinderService:
                 self._state, self._message = 'needs_location', 'Enter the actual receiver latitude and longitude before sharing.'
                 return False
             self._receiver_active = True
-            if not already_active:
-                self._generation += 1
-                self._transport = None
-                self._metadata.clear()
-                self._reset_session_metrics_locked()
             if self._settings['enabled']:
                 if self._credentials_rejected:
                     self._state = 'rejected'
@@ -366,7 +373,7 @@ class PlaneFinderService:
                 self._state, self._message = 'disabled', 'Plane Finder sharing is disabled.'
         return True
 
-    def receiver_stopped(self):
+    def receiver_stopped(self) -> None:
         with self._lock:
             self._receiver_active = False
             self._receiver_location = None
@@ -384,43 +391,44 @@ class PlaneFinderService:
             self._wake.set()
             self._cancel_worker_locked()
 
-    def _reset_session_metrics_locked(self):
+    def _reset_session_metrics_locked(self) -> None:
         self._can_confirm_station = False
         self._sent = 0
         self._last_sent_at = None
         self._last_metadata_at = None
 
     @staticmethod
-    def _valid_location(location):
+    def _valid_location(location: object) -> tuple[float, float] | None:
         if not isinstance(location, (tuple, list)) or len(location) < 2:
             return None
         lat, lon = location[:2]
         if (isinstance(lat, bool) or isinstance(lon, bool) or
                 not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)) or
-                not math.isfinite(lat) or not math.isfinite(lon) or
                 not -90 <= lat <= 90 or not -180 <= lon <= 180):
             return None
         return float(lat), float(lon)
 
-    def submit_observation(self, row, *, source, timestamp):
+    def submit_observation(self, row: dict[str, Any], *, source: str, timestamp: float) -> bool:
         if source in _FORBIDDEN_SOURCES or source not in _LIVE_SOURCES:
             return False
         if not isinstance(row, dict):
             return False
         with self._lock:
+            generation = self._generation
             if (not self._settings['enabled'] or not self._receiver_active or
                     self._credentials_rejected or source != self._receiver_format):
                 return False
         # DF18 can use a non-ICAO address or carry rebroadcast traffic. Sharing
         # it requires source flags that the independent uploader doesn't send.
-        if row.get('df') == 18 or _normalise_icao(row.get('icao')) is None:
+        identity = _normalise_icao(row.get('icao'))
+        if row.get('df') == 18 or identity is None:
             return False
-        if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp):
+        if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
             return False
         now = self._clock()
-        if timestamp < now - MAX_OBSERVATION_AGE or timestamp > now + 5:
+        if not now - MAX_OBSERVATION_AGE <= timestamp <= now + 5:
             return False
-        selected = {'icao': _normalise_icao(row['icao']), 'timestamp': float(timestamp)}
+        selected: dict[str, Any] = {'icao': identity, 'timestamp': float(timestamp)}
         allowed = ('callsign', 'latitude', 'longitude', 'altitude', 'altitude_baro',
                    'altitude_gnss', 'altitude_unspecified', 'groundspeed', 'track', 'heading',
                    'magnetic_heading', 'true_track', 'vertical_rate', 'baro_vertical_rate',
@@ -439,7 +447,7 @@ class PlaneFinderService:
             value = row.get(key)
             if key in ('field_ages', 'field_sources', 'field_times') and isinstance(value, dict):
                 clean = {}
-                for subkey, subvalue in list(value.items())[:64]:
+                for subkey, subvalue in islice(value.items(), 64):
                     if (isinstance(subkey, str) and len(subkey) <= 64 and
                             type(subvalue) in (str, int, float) and
                             (not isinstance(subvalue, float) or math.isfinite(subvalue))):
@@ -449,7 +457,7 @@ class PlaneFinderService:
             elif type(value) in (str, int, float, bool) and (not isinstance(value, float) or math.isfinite(value)):
                 selected[key] = value[:32] if isinstance(value, str) else value
         with self._lock:
-            if (not self._settings['enabled'] or not self._receiver_active or
+            if (generation != self._generation or not self._settings['enabled'] or not self._receiver_active or
                     self._credentials_rejected or source != self._receiver_format):
                 return False
             existing_for_icao = self._queue.get(selected['icao'])
@@ -463,7 +471,7 @@ class PlaneFinderService:
             self._wake.set()
             return True
 
-    def metadata_for(self, icao, callsign=None):
+    def metadata_for(self, icao: object, callsign: str | None = None) -> dict[str, Any] | None:
         key = _normalise_icao(icao)
         if key is None:
             return None
@@ -476,7 +484,7 @@ class PlaneFinderService:
                     return None
             return copy.deepcopy(value) if value else None
 
-    def attach_display_metadata(self, aircraft):
+    def attach_display_metadata(self, aircraft: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Join one receiver snapshot without putting provider data into the receiver store."""
         with self._lock:
             if not self._metadata or not self._receiver_active or not self._settings['receive_metadata']:
@@ -484,20 +492,21 @@ class PlaneFinderService:
             self._purge_metadata_locked()
             result = []
             for row in aircraft:
-                metadata = self._metadata.get(row.get('icao'))
+                metadata = self._metadata.get(row.get('icao', ''))
                 callsign = (row.get('callsign') or '').strip().casefold()
                 if metadata and metadata.get('encounter_callsign', '').casefold() == callsign:
                     row = {**row, 'planefinder': dict(metadata)}
                 result.append(row)
             return result
 
-    def _purge_metadata_locked(self):
+    def _purge_metadata_locked(self) -> None:
         now = self._clock()
         expired = [key for key, value in self._metadata.items() if value['expires_at'] <= now]
         for key in expired:
             del self._metadata[key]
 
-    def _prepare_metadata(self, rows, sent_batch, received_at):
+    def _prepare_metadata(self, rows: object, sent_batch: Sequence[dict[str, Any]],
+                          received_at: float) -> list[dict[str, Any]]:
         valid = []
         encounters: dict[str, tuple[float, str]] = {}
         for observation in sent_batch:
@@ -513,25 +522,25 @@ class PlaneFinderService:
                     valid.append(item)
         return valid
 
-    def _apply_metadata_locked(self, valid, received_at):
+    def _apply_metadata_locked(self, valid: list[dict[str, Any]], received_at: float) -> int:
         if not self._settings['receive_metadata']:
             return 0
         for item in valid:
             self._metadata[item['icao']] = item
+            self._metadata.move_to_end(item['icao'])
         while len(self._metadata) > MAX_METADATA:
-            oldest = min(self._metadata, key=lambda key: self._metadata[key]['received_at'])
-            del self._metadata[oldest]
+            self._metadata.popitem(last=False)
         if valid:
             self._last_metadata_at = received_at
         return len(valid)
 
-    def _accept_metadata(self, rows, sent_batch):
+    def _accept_metadata(self, rows: object, sent_batch: Sequence[dict[str, Any]]) -> int:
         received_at = self._clock()
         valid = self._prepare_metadata(rows, sent_batch, received_at)
         with self._lock:
             return self._apply_metadata_locked(valid, received_at)
 
-    def _ensure_worker_locked(self):
+    def _ensure_worker_locked(self) -> None:
         if (self._worker is not None and self._worker.is_alive() and
                 self._worker_cancel is not None and not self._worker_cancel.is_set()):
             return
@@ -540,15 +549,15 @@ class PlaneFinderService:
         self._worker = threading.Thread(target=self._run, args=(cancel,), name='PlaneFinderSender', daemon=True)
         self._worker.start()
 
-    def _cancel_worker_locked(self):
+    def _cancel_worker_locked(self) -> None:
         if self._worker_cancel is not None:
             self._worker_cancel.set()
         self._wake.set()
 
-    def _drain_queue(self):
+    def _drain_queue(self) -> None:
         self._queue.clear()
 
-    def _log_delivery_change(self):
+    def _log_delivery_change(self) -> None:
         # Only log changes in delivery outcome. Never log the request or response body.
         outcome = (self._state, self._error_cause)
         if self._log_event and outcome != self._last_delivery_event:
@@ -558,7 +567,7 @@ class PlaneFinderService:
             except OSError:
                 pass  # A local log failure must not interrupt uploads.
 
-    def _run(self, cancel):
+    def _run(self, cancel: threading.Event) -> None:
         while not cancel.is_set():
             self._wake.wait(0.5)
             self._wake.clear()
@@ -583,7 +592,9 @@ class PlaneFinderService:
                 if not batch and denial is None:
                     continue
                 code = self._share_code()
-                context = self._receiver_location, self._receiver_format
+                location, receiver_format = self._receiver_location, self._receiver_format
+                if location is None or receiver_format is None:
+                    continue
                 settings = copy.deepcopy(self._settings)
                 if denial is None:
                     self._state, self._message = 'sending', 'Sending live receiver observations.'
@@ -601,7 +612,7 @@ class PlaneFinderService:
                             continue
                         self._transport = transport
                 if denial is not None:
-                    confirmed = transport.confirm_station(context[0])
+                    confirmed = transport.confirm_station(location)
                     with self._lock:
                         if generation != self._generation or cancel.is_set():
                             continue
@@ -615,7 +626,7 @@ class PlaneFinderService:
                             self._log_delivery_change()
                     continue
                 result = transport.submit_observations(
-                    batch, receiver_location=context[0], receiver_format=context[1])
+                    batch, receiver_location=location, receiver_format=receiver_format)
                 metadata = getattr(result, 'metadata', None)
                 sent = getattr(result, 'sent_count', len(batch))
                 status_code = getattr(result, 'status_code', None)
@@ -696,7 +707,7 @@ class PlaneFinderService:
                     self._drain_queue()
                     self._log_delivery_change()
 
-    def _pause_denied(self, status_code, detail):
+    def _pause_denied(self, status_code: int | None, detail: str) -> None:
         self._credentials_rejected = True
         self._next_retry = float('inf')
         self._state, self._error_cause = 'rejected', 'credentials_rejected'
@@ -706,13 +717,13 @@ class PlaneFinderService:
         self._log_delivery_change()
 
     @staticmethod
-    def _retry_delay(provider_delay, local_delay, minimum_interval):
+    def _retry_delay(provider_delay: object, local_delay: float, minimum_interval: float) -> int:
         delay = max(float(local_delay), float(minimum_interval))
-        if isinstance(provider_delay, (int, float)) and not isinstance(provider_delay, bool) and math.isfinite(provider_delay):
-            delay = max(delay, float(provider_delay))
+        if isinstance(provider_delay, (int, float)) and not isinstance(provider_delay, bool) and provider_delay >= 0:
+            delay = max(delay, min(provider_delay, MAX_RETRY_AFTER_SECONDS))
         return max(0, int(math.ceil(delay)))
 
-    def stop(self):
+    def stop(self) -> None:
         with self._lock:
             self._generation += 1
             self._cancel_worker_locked()

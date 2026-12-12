@@ -7,12 +7,15 @@ only and are never official ATC procedures or filed routes.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from contextlib import closing
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
 import sqlite3
 import time
+from typing import NotRequired, TypeGuard, TypedDict
 
 from .aircraft import distance_nm
 
@@ -29,8 +32,87 @@ WIND_DIRECTIONS = (
 )
 WIND_DEGREES = {code: deg for code, _label, deg in WIND_DIRECTIONS if deg is not None}
 
-_RUNWAY_CACHE: tuple[tuple[int, int], dict[str, list[dict]]] | None = None
-_AIRPORT_CATALOG_CACHE: tuple[tuple[int, int], list[dict]] | None = None
+
+class AirportEntry(TypedDict):
+    code: str
+    name: str
+    latitude: float
+    longitude: float
+    city: NotRequired[str]
+    country: NotRequired[str]
+    iata: NotRequired[str]
+
+
+class RunwayRecord(TypedDict):
+    le: str
+    he: NotRequired[str]
+    lh: float
+    hh: float
+    ft: NotRequired[int]
+    c: NotRequired[list[float]]
+
+
+class RunwayPair(TypedDict):
+    pair: str
+    le: str
+    he: str
+    lh: float
+    hh: float
+    ft: int | None
+    coords: NotRequired[list[float]]
+
+
+class RunwayEnd(TypedDict):
+    ident: str
+    pair: str
+    heading: float
+    ft: int | None
+    lat: NotRequired[float]
+    lon: NotRequired[float]
+    other_lat: NotRequired[float]
+    other_lon: NotRequired[float]
+
+
+class _Point(TypedDict):
+    t: float
+    icao: str
+    callsign: str
+    lat: float
+    lon: float
+    dist: float
+    alt: float | None
+    track: float | None
+    vr: float | None
+    on_ground: int | None
+
+
+class _Track(TypedDict):
+    icao: str
+    callsign: str
+    kind: str
+    runway: str
+    flow_heading: float | None
+    last_t: float
+    min_alt: int | None
+    points: list[list[float]]
+
+
+def _finite(value: object) -> TypeGuard[float]:
+    if not isinstance(value, (float, int)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _position(lat: object, lon: object) -> bool:
+    return _finite(lat) and -90 <= lat <= 90 and _finite(lon) and -180 <= lon <= 180
+
+
+def _longitude_delta(longitude: float, origin: float) -> float:
+    delta = longitude - origin
+    return delta if -180 <= delta <= 180 else (delta + 180) % 360 - 180
 
 
 def angle_diff(a: float, b: float) -> float:
@@ -46,37 +128,70 @@ def _bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return math.degrees(math.atan2(x, y)) % 360.0
 
 
-def load_runways() -> dict[str, list[dict]]:
-    """Load the bundled OurAirports runway geometry catalog (mtime-cached)."""
-    global _RUNWAY_CACHE
-    path = Path(__file__).parent / 'data' / 'runways.json'
-    if not path.is_file():
+def _valid_runway(entry: object) -> TypeGuard[RunwayRecord]:
+    if not isinstance(entry, dict) or not isinstance(entry.get('le'), str) or not entry['le']:
+        return False
+    if not isinstance(entry.get('he', ''), str):
+        return False
+    if not all(_finite(entry.get(key)) and 0 <= entry[key] <= 360 for key in ('lh', 'hh')):
+        return False
+    if 'ft' in entry and (type(entry['ft']) is not int or entry['ft'] <= 0):
+        return False
+    if 'c' not in entry:
+        return True
+    coords = entry['c']
+    return (isinstance(coords, list) and len(coords) == 4 and _position(coords[0], coords[1])
+            and _position(coords[2], coords[3]))
+
+
+@lru_cache(maxsize=1)
+def _runways(path: Path, modified_ns: int, size: int) -> dict[str, list[RunwayRecord]]:
+    data: object = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, dict):
         return {}
-    stat = path.stat()
-    key = (stat.st_mtime_ns, stat.st_size)
-    if _RUNWAY_CACHE is not None and _RUNWAY_CACHE[0] == key:
-        return _RUNWAY_CACHE[1]
-    data = json.loads(path.read_text(encoding='utf-8'))
-    _RUNWAY_CACHE = (key, data)
-    return data
+    result = {}
+    for code, rows in data.items():
+        if isinstance(rows, list):
+            valid = [row for row in rows if _valid_runway(row)]
+            if valid:
+                result[code] = valid
+    return result
 
 
-def load_airport_catalog() -> list[dict]:
+def load_runways() -> dict[str, list[RunwayRecord]]:
+    """Load the bundled OurAirports runway geometry catalog (mtime-cached)."""
+    path = Path(__file__).parent / 'data' / 'runways.json'
+    try:
+        stat = path.stat()
+        return _runways(path, stat.st_mtime_ns, stat.st_size)
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def _valid_airport(entry: object) -> TypeGuard[AirportEntry]:
+    return (isinstance(entry, dict) and isinstance(entry.get('code'), str) and bool(entry['code'])
+            and isinstance(entry.get('name'), str) and bool(entry['name'])
+            and all(isinstance(entry.get(key, ''), str) for key in ('city', 'country', 'iata'))
+            and _position(entry.get('latitude'), entry.get('longitude')))
+
+
+@lru_cache(maxsize=1)
+def _airports(path: Path, modified_ns: int, size: int) -> list[AirportEntry]:
+    data: object = json.loads(path.read_text(encoding='utf-8'))
+    return [entry for entry in data if _valid_airport(entry)] if isinstance(data, list) else []
+
+
+def load_airport_catalog() -> list[AirportEntry]:
     """Load bundled OurAirports airports list (mtime-cached)."""
-    global _AIRPORT_CATALOG_CACHE
     path = Path(__file__).parent / 'data' / 'airports.json'
-    if not path.is_file():
+    try:
+        stat = path.stat()
+        return _airports(path, stat.st_mtime_ns, stat.st_size)
+    except (OSError, ValueError, RecursionError):
         return []
-    stat = path.stat()
-    key = (stat.st_mtime_ns, stat.st_size)
-    if _AIRPORT_CATALOG_CACHE is not None and _AIRPORT_CATALOG_CACHE[0] == key:
-        return _AIRPORT_CATALOG_CACHE[1]
-    data = json.loads(path.read_text(encoding='utf-8'))
-    _AIRPORT_CATALOG_CACHE = (key, data)
-    return data
 
 
-def nearest_bundled_airports(latitude: float, longitude: float, limit: int = 8) -> list[dict]:
+def nearest_bundled_airports(latitude: float, longitude: float, limit: int = 8) -> list[dict[str, str | float]]:
     """Return nearest bundled airports to a coordinate (for quick defaults)."""
     catalog = load_airport_catalog()
     if not catalog:
@@ -100,39 +215,35 @@ def nearest_bundled_airports(latitude: float, longitude: float, limit: int = 8) 
     ]
 
 
-def airport_runways(code: str) -> tuple[list[dict], list[dict]]:
+def airport_runways(code: str) -> tuple[list[RunwayPair], list[RunwayEnd]]:
     """Return ``(pairs, ends)`` for an airport ICAO/ident code."""
     entries = load_runways().get(str(code or '').strip().upper(), ())
-    pairs: list[dict] = []
-    ends: list[dict] = []
+    pairs: list[RunwayPair] = []
+    ends: list[RunwayEnd] = []
     for raw in entries:
         le = raw.get('le', '')
         he = raw.get('he', '')
-        lh = raw.get('lh')
-        hh = raw.get('hh')
+        lh = raw['lh']
+        hh = raw['hh']
         coords = raw.get('c')
         ft = raw.get('ft')
         pair_name = f'{le}/{he}' if le and he else (le or he)
-        pair_item = {'pair': pair_name, 'le': le, 'he': he, 'lh': lh, 'hh': hh, 'ft': ft}
-        if isinstance(coords, list) and len(coords) == 4:
-            pair_item['coords'] = [float(v) for v in coords]
+        pair_item: RunwayPair = {'pair': pair_name, 'le': le, 'he': he, 'lh': lh, 'hh': hh, 'ft': ft}
+        if coords is not None:
+            pair_item['coords'] = list(coords)
         pairs.append(pair_item)
-        if le and lh is not None:
-            end = {'ident': le, 'pair': pair_name, 'heading': float(lh), 'ft': ft}
-            if 'coords' in pair_item:
-                end.update(lat=pair_item['coords'][0], lon=pair_item['coords'][1],
-                           other_lat=pair_item['coords'][2], other_lon=pair_item['coords'][3])
-            ends.append(end)
-        if he and hh is not None:
-            end = {'ident': he, 'pair': pair_name, 'heading': float(hh), 'ft': ft}
-            if 'coords' in pair_item:
-                end.update(lat=pair_item['coords'][2], lon=pair_item['coords'][3],
-                           other_lat=pair_item['coords'][0], other_lon=pair_item['coords'][1])
+        for ident, heading, start, other in ((le, lh, 0, 2), (he, hh, 2, 0)):
+            if not ident:
+                continue
+            end: RunwayEnd = {'ident': ident, 'pair': pair_name, 'heading': heading, 'ft': ft}
+            if coords is not None:
+                end['lat'], end['lon'] = coords[start], coords[start + 1]
+                end['other_lat'], end['other_lon'] = coords[other], coords[other + 1]
             ends.append(end)
     return pairs, ends
 
 
-def runways_for_wind(ends: list[dict], wind_code: str) -> list[str]:
+def runways_for_wind(ends: Sequence[RunwayEnd], wind_code: str) -> list[str]:
     """Return runway end idents aligned into ``wind_code`` (headwind preference)."""
     wind_code = str(wind_code or 'ALL').upper()
     if wind_code == 'ALL' or wind_code not in WIND_DEGREES:
@@ -145,8 +256,8 @@ def runways_for_wind(ends: list[dict], wind_code: str) -> list[str]:
     return [e['ident'] for e in ends if angle_diff(e['heading'], wind_deg) <= 90.0]
 
 
-def track_matches_filter(track: dict, *, filter_mode: str = 'all', runway: str = 'ALL',
-                         wind: str = 'ALL', runway_ends: list[dict] | None = None,
+def track_matches_filter(track: Mapping[str, object], *, filter_mode: str = 'all', runway: str = 'ALL',
+                         wind: str = 'ALL', runway_ends: Sequence[RunwayEnd] | None = None,
                          show_arrivals: bool = True, show_departures: bool = True,
                          show_overflights: bool = True) -> bool:
     """Evaluate whether a reconstructed track passes flow, runway, or wind filters."""
@@ -178,8 +289,8 @@ def track_matches_filter(track: dict, *, filter_mode: str = 'all', runway: str =
         if tr_rwy and ends:
             return tr_rwy in set(runways_for_wind(ends, w))
         flow_hdg = track.get('flow_heading')
-        if flow_hdg is not None:
-            return angle_diff(float(flow_hdg), WIND_DEGREES[w]) <= 60.0
+        if _finite(flow_hdg):
+            return angle_diff(flow_hdg, WIND_DEGREES[w]) <= 60.0
         return False
     return True
 
@@ -230,7 +341,7 @@ def _rdp(points: list[tuple[float, float]], epsilon: float = 0.0007) -> list[lis
     return [[round(points[i][0], 5), round(points[i][1], 5)] for i in range(n) if keep[i]]
 
 
-def _terminal_heading(pts: list[dict], kind: str) -> tuple[float | None, tuple[float, float] | None]:
+def _terminal_heading(pts: list[_Point], kind: str) -> tuple[float | None, tuple[float, float] | None]:
     """Compute representative final-approach or initial-climb true heading and reference point."""
     if len(pts) < 2:
         return None, None
@@ -252,7 +363,7 @@ def _terminal_heading(pts: list[dict], kind: str) -> tuple[float | None, tuple[f
     if abs(sin_sum) + abs(cos_sum) > 1e-6:
         hdg = math.degrees(math.atan2(sin_sum, cos_sum)) % 360.0
     else:
-        tracks = [p['track'] for p in near if p.get('track') is not None]
+        tracks = [p['track'] for p in near if p['track'] is not None]
         if not tracks:
             return None, None
         s = sum(math.sin(math.radians(t)) for t in tracks)
@@ -262,7 +373,7 @@ def _terminal_heading(pts: list[dict], kind: str) -> tuple[float | None, tuple[f
     return round(hdg, 1), (ref['lat'], ref['lon'])
 
 
-def _match_runway(pts: list[dict], kind: str, ends: list[dict]) -> tuple[str, float | None]:
+def _match_runway(pts: list[_Point], kind: str, ends: list[RunwayEnd]) -> tuple[str, float | None]:
     hdg, ref = _terminal_heading(pts, kind)
     if hdg is None or not ends:
         return '', hdg
@@ -284,7 +395,7 @@ def _match_runway(pts: list[dict], kind: str, ends: list[dict]) -> tuple[str, fl
     return best_ident, hdg
 
 
-def _classify_segment(pts: list[dict], radius_nm: float, ends: list[dict]) -> list[dict]:
+def _classify_segment(pts: list[_Point], radius_nm: float, ends: list[RunwayEnd]) -> list[_Track]:
     """Classify one continuous aircraft track relative to an airport.
 
     Returns 0, 1, or 2 classified flow records (splitting clean touch-and-go /
@@ -303,7 +414,7 @@ def _classify_segment(pts: list[dict], radius_nm: float, ends: list[dict]) -> li
     min_near_alt = min(near_alts) if near_alts else None
     near_ground = any(p.get('on_ground') == 1 for p in near)
 
-    def make_record(seg: list[dict], kind: str) -> dict:
+    def make_record(seg: list[_Point], kind: str) -> _Track:
         rwy, flow_hdg = ('', None) if kind == 'overflight' else _match_runway(seg, kind, ends)
         alts = [p['alt'] for p in seg if p['alt'] is not None]
         callsign = next((p['callsign'] for p in reversed(seg) if p.get('callsign')), '')
@@ -358,7 +469,7 @@ def _classify_segment(pts: list[dict], radius_nm: float, ends: list[dict]) -> li
         return [make_record(pts, 'departure')]
 
     # Vertical rate tiebreaker when low near the airport.
-    vrs = [p['vr'] for p in near if p.get('vr') is not None]
+    vrs = [p['vr'] for p in near if p['vr'] is not None]
     if vrs:
         avg_vr = sum(vrs) / len(vrs)
         if avg_vr <= -200.0:
@@ -370,9 +481,9 @@ def _classify_segment(pts: list[dict], radius_nm: float, ends: list[dict]) -> li
     return [make_record(pts, 'overflight')] if min_dist <= radius_nm else []
 
 
-def extract_airport_paths(db_path: Path, airport: dict, *, hours: int = 168,
+def extract_airport_paths(db_path: Path, airport: Mapping[str, str | float], *, hours: int = 168,
                           mode: str = 'live', now: float | None = None,
-                          max_tracks: int = 360) -> dict:
+                          max_tracks: int = 360) -> dict[str, object]:
     """Reconstruct observed arrival, departure and overflight tracks for one airport."""
     now = time.time() if now is None else float(now)
     cutoff = now - hours * 3600.0
@@ -383,7 +494,7 @@ def extract_airport_paths(db_path: Path, airport: dict, *, hours: int = 168,
     corridor_nm = max(35.0, min(60.0, radius_nm * 3.5))
     pairs, ends = airport_runways(code)
 
-    empty = {
+    empty: dict[str, object] = {
         'airport': {'code': code, 'name': airport.get('name', code),
                     'latitude': alat, 'longitude': alon, 'radius_nm': radius_nm},
         'mode': mode, 'hours': hours, 'generated': now,
@@ -402,55 +513,50 @@ def extract_airport_paths(db_path: Path, airport: dict, *, hours: int = 168,
     lat_lo, lat_hi = max(-90.0, alat - dlat), min(90.0, alat + dlat)
     lon_lo, lon_hi = alon - dlon, alon + dlon
 
-    by_icao: dict[str, list[dict]] = {}
-    with closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=3)) as conn:
+    classified: list[_Track] = []
+    segment: list[_Point] = []
+    with closing(sqlite3.connect(f'{db_path.resolve().as_uri()}?mode=ro', uri=True, timeout=3)) as conn:
         cols = {row[1] for row in conn.execute('PRAGMA table_info(samples)')}
-        if 'lat' not in cols:
+        if not {'t', 'mode', 'icao', 'lat', 'lon', 'alt', 'track'} <= cols:
             return empty
         sel_vr = 'vr' if 'vr' in cols else 'NULL'
         sel_og = 'on_ground' if 'on_ground' in cols else 'NULL'
         sel_cs = 'callsign' if 'callsign' in cols else 'NULL'
-        params: tuple[object, ...]
-        if lon_lo < -180.0 or lon_hi > 180.0:
-            sql = (f'SELECT t,icao,lat,lon,alt,track,{sel_vr},{sel_og},{sel_cs} FROM samples '
-                   f'WHERE mode=? AND t>=? AND lat BETWEEN ? AND ? AND lat IS NOT NULL AND lon IS NOT NULL '
-                   f'ORDER BY icao,t')
-            params = (mode, cutoff, lat_lo, lat_hi)
+        if lon_lo < -180.0:
+            longitude_clause = '(lon >= ? OR lon <= ?)'
+            lon_lo += 360.0
+        elif lon_hi > 180.0:
+            longitude_clause = '(lon >= ? OR lon <= ?)'
+            lon_hi -= 360.0
         else:
-            sql = (f'SELECT t,icao,lat,lon,alt,track,{sel_vr},{sel_og},{sel_cs} FROM samples '
-                   f'WHERE mode=? AND t>=? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? '
-                   f'AND lat IS NOT NULL AND lon IS NOT NULL ORDER BY icao,t')
-            params = (mode, cutoff, lat_lo, lat_hi, lon_lo, lon_hi)
-        corr_sq = corridor_nm * corridor_nm
+            longitude_clause = 'lon BETWEEN ? AND ?'
+        sql = (f'SELECT t,icao,lat,lon,alt,track,{sel_vr},{sel_og},{sel_cs} FROM samples '
+               f'WHERE mode=? AND t>=? AND lat BETWEEN ? AND ? AND {longitude_clause} ORDER BY icao,t')
+        params = (mode, cutoff, lat_lo, lat_hi, lon_lo, lon_hi)
         for t_val, icao, lat, lon, alt, track, vr, on_ground, callsign in conn.execute(sql, params):
-            dy_nm = (lat - alat) * 60.0
-            dx_nm = (lon - alon) * 60.0 * cos_lat
-            if dx_nm * dx_nm + dy_nm * dy_nm > corr_sq * 1.04:
+            if not isinstance(icao, str) or not _finite(t_val) or not _position(lat, lon):
                 continue
+            dy_nm = (lat - alat) * 60.0
+            dx_nm = _longitude_delta(lon, alon) * 60.0 * cos_lat
             dist = math.hypot(dx_nm, dy_nm)
             if dist > corridor_nm:
                 continue
-            by_icao.setdefault(icao, []).append({
-                't': float(t_val), 'icao': icao, 'lat': float(lat), 'lon': float(lon),
-                'alt': float(alt) if alt is not None else None,
-                'track': float(track) if track is not None else None,
-                'vr': float(vr) if vr is not None else None,
-                'on_ground': on_ground, 'callsign': callsign or '', 'dist': dist,
-            })
-
-    classified: list[dict] = []
-    for points in by_icao.values():
-        segment: list[dict] = []
-        for pt in points:
             if segment:
-                dt_s = pt['t'] - segment[-1]['t']
-                dy_s = (pt['lat'] - segment[-1]['lat']) * 60.0
-                dx_s = (pt['lon'] - segment[-1]['lon']) * 60.0 * cos_lat
+                previous = segment[-1]
+                dt_s = t_val - previous['t']
+                dy_s = (lat - previous['lat']) * 60.0
+                dx_s = _longitude_delta(lon, previous['lon']) * 60.0 * cos_lat
                 step_nm = math.hypot(dx_s, dy_s)
-                if dt_s > 600.0 or dt_s < 0 or (dt_s < 60.0 and step_nm > 25.0) or (dt_s > 0 and step_nm / (dt_s / 3600.0) > 950.0):
+                if (previous['icao'] != icao or dt_s > 600.0 or dt_s < 0
+                        or (dt_s < 60.0 and step_nm > 25.0) or (dt_s > 0 and step_nm * 3600 > 950 * dt_s)):
                     classified.extend(_classify_segment(segment, radius_nm, ends))
                     segment = []
-            segment.append(pt)
+            segment.append({
+                't': t_val, 'icao': icao, 'lat': lat, 'lon': lon,
+                'alt': alt if _finite(alt) else None, 'track': track if _finite(track) else None,
+                'vr': vr if _finite(vr) else None,
+                'on_ground': on_ground, 'callsign': callsign if isinstance(callsign, str) else '', 'dist': dist,
+            })
         if segment:
             classified.extend(_classify_segment(segment, radius_nm, ends))
 
@@ -458,7 +564,7 @@ def extract_airport_paths(db_path: Path, airport: dict, *, hours: int = 168,
     classified.sort(key=lambda tr: (tr['kind'] == 'overflight', -tr['last_t']))
     if len(classified) > max_tracks:
         # Preserve balanced representation across runways before trimming to cap.
-        selected: list[dict] = []
+        selected: list[_Track] = []
         seen_ids: set[int] = set()
         by_rwy: dict[str, list[int]] = {}
         for idx, tr in enumerate(classified):
@@ -512,7 +618,8 @@ def extract_airport_paths(db_path: Path, airport: dict, *, hours: int = 168,
     }
 
 
-def classify_live_flow(row: dict, airports: list[dict] | None = None) -> str:
+def classify_live_flow(row: Mapping[str, object],
+                       airports: Sequence[Mapping[str, str | float]] | None = None) -> str:
     """Estimate live flight phase ('arrival', 'departure', 'ground', or '') from observed data.
 
     Uses received on_ground, altitude, vertical_rate, track, and proximity to
@@ -528,24 +635,24 @@ def classify_live_flow(row: dict, airports: list[dict] | None = None) -> str:
         alt = row.get('altitude_baro')
     if alt is None:
         alt = row.get('altitude_gnss')
-    if not isinstance(vr, (int, float)) or isinstance(vr, bool) or not math.isfinite(vr):
+    if not _finite(vr) or (alt is not None and not _finite(alt)):
         return ''
-    if not isinstance(alt, (int, float)) or isinstance(alt, bool) or not math.isfinite(alt):
-        alt = None
     if alt is not None and alt > 18000.0:
         return ''
 
     lat, lon = row.get('latitude'), row.get('longitude')
     near_airport = False
-    if (airports and isinstance(lat, (int, float)) and isinstance(lon, (int, float))
-            and not isinstance(lat, bool) and not isinstance(lon, bool)
-            and math.isfinite(lat) and math.isfinite(lon)):
+    if airports and _finite(lat) and _finite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180:
         for apt in airports:
             try:
-                d = distance_nm(lat, lon, float(apt['latitude']), float(apt['longitude']))
-            except (KeyError, TypeError, ValueError):
+                airport_lat = float(apt['latitude'])
+                airport_lon = float(apt['longitude'])
+                radius = float(apt.get('radius_nm', 10.0))
+            except (KeyError, TypeError, ValueError, OverflowError):
                 continue
-            if d <= max(35.0, float(apt.get('radius_nm', 10.0)) * 2.5):
+            if not _position(airport_lat, airport_lon) or not math.isfinite(radius) or radius < 0:
+                continue
+            if distance_nm(lat, lon, airport_lat, airport_lon) <= max(35.0, radius * 2.5):
                 near_airport = True
                 break
 

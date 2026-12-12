@@ -9,7 +9,7 @@ from .streams import legacy_interpretations
 
 
 class MessageCapture:
-    def __init__(self, directory, budget_mb, source):
+    def __init__(self, directory: Path | str, budget_mb: int, source: str) -> None:
         self.directory = Path(directory) / 'message-capture'
         self.budget = budget_mb * 1048576
         self.source = source
@@ -18,12 +18,13 @@ class MessageCapture:
         self.pending: queue.Queue[tuple[float, str, str, bytes, int | None, int | None, int | None]] = queue.Queue(4096)
         self.lock = threading.Lock()
         self.stopping = threading.Event()
-        self.worker = None
+        self.worker: threading.Thread | None = None
         if self.budget:
             self.worker = threading.Thread(target=self._write, name='message-capture', daemon=True)
             self.worker.start()
 
-    def submit(self, stamp, kind, payload, ticks=None, signal=None, corrected=None):
+    def submit(self, stamp: float, kind: str, payload: bytes, ticks: int | None = None,
+               signal: int | None = None, corrected: int | None = None) -> None:
         with self.lock:
             if not self.worker:
                 return
@@ -35,16 +36,16 @@ class MessageCapture:
                     pass
             self.dropped += 1
 
-    def discard(self, count=1):
+    def discard(self, count: int = 1) -> None:
         with self.lock:
             if self.worker:
                 self.dropped += count
 
-    def status(self):
+    def status(self) -> dict[str, int | str | bool]:
         return {'enabled':bool(self.budget), 'written':self.written,
                 'dropped':self.dropped, 'pending':self.pending.qsize(), 'error':self.error}
 
-    def close(self):
+    def close(self) -> None:
         with self.lock:
             self.stopping.set()
         if self.worker:
@@ -52,7 +53,7 @@ class MessageCapture:
             if self.worker.is_alive():
                 raise RuntimeError('Message capture is still flushing to disk.')
 
-    def _write(self):
+    def _write(self) -> None:
         stream = None
         size = 0
         segment = min(1048576, self.budget // 4)
@@ -75,7 +76,7 @@ class MessageCapture:
                     continue
                 try:
                     for stamp, source, kind, payload, ticks, signal, corrected in batch:
-                        record = [stamp,source,kind,payload.hex(),ticks,signal,corrected]
+                        record: list[object] = [stamp,source,kind,payload.hex(),ticks,signal,corrected]
                         if kind == 'mode-ac':
                             record.append(legacy_interpretations(payload))
                         line = (json.dumps(record,separators=(',',':'))+'\n').encode('ascii')

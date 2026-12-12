@@ -1,19 +1,29 @@
 """Airframes account settings and lifecycle of the station's additional radios."""
+from __future__ import annotations
+
 import base64
 import json
 import os
 import threading
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .airframes_lookup import AirframesLookup
 from .config import ConfigError, protect
 from .marine_exchange import MarineExchange
 from .ship_panel import describe_tracks
 
+if TYPE_CHECKING:
+    from .radio_sources import DeviceInventory, Record
+
 
 class AirframesService:
-    def __init__(self, directory, bundle, *, reserved_devices, device_inventory, receiver_lock, live_allowed=lambda: True,
-                 ship_alert=None, station=lambda: (None, None)):
+    def __init__(self, directory: Path | str, bundle: Path | str | None, *,
+                 reserved_devices: Callable[[], Iterable[object]], device_inventory: Callable[[], DeviceInventory],
+                 receiver_lock: threading.RLock, live_allowed: Callable[[], bool] = lambda: True,
+                 ship_alert: Callable[[Record], None] | None = None,
+                 station: Callable[[], tuple[float | None, float | None]] = lambda: (None, None)) -> None:
         from .airframes_catalog import AirframesCatalogClient
         from .airframes_upload import AirframesUpload
         from .radio_decoders import decoder_catalog, resolve_decoder, stable_backend_available
@@ -29,8 +39,12 @@ class AirframesService:
         self.lookup_enabled = True
         self.settings_error = ''
         try:
-            if self._path.is_file():
-                saved = json.loads(self._path.read_text(encoding='utf-8'))
+            try:
+                contents = self._path.read_text(encoding='utf-8')
+            except FileNotFoundError:
+                contents = None
+            if contents is not None:
+                saved = json.loads(contents)
                 if not isinstance(saved, dict):
                     raise ValueError('Invalid Airframes settings.')
                 share_enabled = saved.get('share_enabled', False)
@@ -43,8 +57,10 @@ class AirframesService:
                 self.lookup_enabled = lookup_enabled
                 if self._sealed_key:
                     self._key = protect(base64.b64decode(self._sealed_key, validate=True), True).decode('ascii')
-        except (OSError, ValueError, TypeError, AttributeError):
-            self.settings_error = 'Airframes settings could not be read. Review the sharing settings and replace the API key.'
+                    if not self._key or not AirframesLookup.valid_key(self._key):
+                        raise ValueError('Invalid saved key.')
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+            self.settings_error = 'Airframes settings could not be read. Restore the settings file or explicitly replace or remove the API key.'
             self.share_enabled = self.lookup_enabled = False
             self._key = self._sealed_key = ''
         self.lookup = AirframesLookup(self._key, enabled=self.lookup_enabled)
@@ -61,19 +77,19 @@ class AirframesService:
                                     ship_alert=lambda report: ship_alert(report) if ship_alert and self.live_allowed() else None,
                                     share=self.uploader.submit, sharing_enabled=lambda: self.share_enabled)
 
-    def _marine_output(self, source, lines):
+    def _marine_output(self, source: str, lines: tuple[str, ...]) -> None:
         if self.live_allowed():
             self.marine.submit(source, lines)
 
-    def marine_status(self, selected=''):
+    def marine_status(self, selected: str = '') -> Record:
         if not self.live_allowed():
-            return {'tracks': [], 'messages': [], 'fixes': [], 'profiles': [], 'active': 0,
+            return {'tracks': [], 'messages': [], 'fixes': [], 'profiles': [], 'active': 0, 'weather_card': None,
                     'provider': 'Shipping is paused during playback and practice.', 'remote': 0}
         feed = self.marine.overlay(self.sources.shipping(selected))
         describe_tracks(feed, self.station(), selected)
         return feed
 
-    def configure_marine(self, changes):
+    def configure_marine(self, changes: Record) -> Record:
         with self._lock:
             if self.sources.running:
                 raise ConfigError('Stop radio sources before changing partner feeds.')
@@ -82,36 +98,36 @@ class AirframesService:
                        and row['source'] == 'serial'}
             return self.marine.configure(changes, allowed)
 
-    def _check_shared_sources(self, previous, proposed) -> None:
+    def _check_shared_sources(self, previous: object, proposed: object) -> None:
         assigned = {target['source'] for target in self.marine.settings()['destinations'].values()
                     if target['enabled']}
         if not assigned:
             return
 
-        def ports(profiles):
+        def ports(profiles: object) -> dict[str, object]:
             if not isinstance(profiles, list):
                 raise ConfigError('Provide a list of radio sources.')
             return {item['id']: item.get('serial_port') for item in profiles
-                    if isinstance(item, dict) and item.get('id') in assigned and item.get('enabled')
+                    if isinstance(item, dict) and isinstance(item.get('id'), str) and item['id'] in assigned and item.get('enabled')
                     and item.get('protocol') == 'ais' and item.get('source') == 'serial'}
 
         before = ports(previous)
         if before.keys() != assigned or before != ports(proposed):
             raise ConfigError('Disable partner sharing in Shipping before changing or removing an assigned AIS source.')
 
-    def preferences(self):
+    def preferences(self) -> dict[str, bool | int | str]:
         with self._lock:
             return {'share_enabled': self.share_enabled, 'lookup_enabled': self.lookup_enabled,
                     'has_api_key': bool(self._key), 'settings_error': self.settings_error,
                     'lookup_revision': self._revision}
 
-    def selection_status(self):
+    def selection_status(self) -> dict[str, bool | int]:
         with self._lock:
             return {'lookup_enabled': self.lookup_enabled,
                     'lookup_revision': self._revision, 'sources_running': self.sources.running,
                     'source_revision': self.sources.selection_revision}
 
-    def snapshot(self):
+    def snapshot(self) -> Record:
         from .radio_sources import MAX_MESSAGES
         status = self.sources.snapshot()
         reports = status['messages']
@@ -123,11 +139,11 @@ class AirframesService:
         status['messages'] = reports[-MAX_MESSAGES:]
         return {'status': status, 'sharing': self.uploader.snapshot()}
 
-    def settings(self):
+    def settings(self) -> Record:
         return {**self.sources.settings(), 'settings': self.preferences(), **self.snapshot()}
 
-    def configure(self, changes):
-        if set(changes) - {'profiles', 'share_enabled', 'lookup_enabled', 'api_key'}:
+    def configure(self, changes: Record) -> Record:
+        if not isinstance(changes, dict) or set(changes) - {'profiles', 'share_enabled', 'lookup_enabled', 'api_key'}:
             raise ConfigError('Unknown Airframes setting.')
         with self._lock:
             sharing = changes.get('share_enabled', self.share_enabled)
@@ -135,8 +151,10 @@ class AirframesService:
             if type(sharing) is not bool or type(lookup) is not bool:
                 raise ConfigError('Select a valid sharing and aircraft lookup setting.')
             key = changes.get('api_key', self._key)
-            if not isinstance(key, str) or len(key) > 4096 or not all(33 <= ord(c) <= 126 for c in key):
+            if not AirframesLookup.valid_key(key):
                 raise ConfigError('Enter a valid Airframes API key.')
+            if self.settings_error and 'api_key' not in changes and (sharing or lookup):
+                raise ConfigError(self.settings_error)
             if self.sources.running and (sharing != self.share_enabled or
                                          'profiles' in changes and changes['profiles'] != self.sources.settings()['profiles']):
                 raise ConfigError('Stop the radio sources before changing receiver profiles or station sharing.')
@@ -148,7 +166,7 @@ class AirframesService:
             if previous_profiles is not None and previous_profiles != changes['profiles']:
                 self._check_shared_sources(previous_profiles, changes['profiles'])
                 self.sources.configure(changes['profiles'])
-            if settings_changed or self.settings_error:
+            if settings_changed or (self.settings_error and 'api_key' in changes):
                 saved = {'share_enabled': sharing, 'lookup_enabled': lookup, 'protected_key': sealed}
                 temp = self._path.with_suffix('.tmp')
                 try:
@@ -168,7 +186,7 @@ class AirframesService:
                 self.lookup.configure(key, enabled=lookup)
         return self.settings()
 
-    def query(self, operation, params):
+    def query(self, operation: str, params: Record) -> Record:
         with self._lock:
             key, revision = self._key, self._revision
         result = self.catalog_client.query(operation, params, key)
@@ -177,7 +195,7 @@ class AirframesService:
                 return {'state': 'error', 'message': 'The Airframes account settings changed.'}
         return result
 
-    def start(self):
+    def start(self) -> Record:
         with self._receiver_lock, self._lock:
             if self.share_enabled:
                 self.uploader.start()
@@ -192,7 +210,7 @@ class AirframesService:
                 raise
         return self.snapshot()
 
-    def stop(self):
+    def stop(self) -> Record:
         with self._receiver_lock, self._lock:
             try:
                 self.sources.stop()

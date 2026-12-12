@@ -391,6 +391,24 @@ class PlaneFinderServiceTests(unittest.TestCase):
             self.assertEqual(service.status()['sent'], 0)
             service.stop()
 
+    def test_changed_station_never_sends_the_previous_receivers_queue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = self.service(directory, clock=lambda: 1000)
+            self.addCleanup(service.stop)
+            self.enabled(service)
+            with patch.object(service, '_ensure_worker_locked'):
+                self.assertTrue(service.receiver_started((0, 0), 'avr-tcp'))
+                self.assertTrue(service.submit_observation({'icao':'40621D'}, source='avr-tcp', timestamp=1000))
+                self.assertEqual(service.status()['queued'], 1)
+                self.assertTrue(service.receiver_started((0, 0), 'avr-tcp'))
+                self.assertEqual(service.status()['queued'], 1)
+                self.assertTrue(service.receiver_started((1, 1), 'avr-tcp'))
+                self.assertEqual(service.status()['queued'], 0)
+                self.assertFalse(service.submit_observation({'icao':'40621D'}, source='avr-tcp', timestamp=10**500))
+                self.assertTrue(service.submit_observation({'icao':'40621D'}, source='avr-tcp', timestamp=1000))
+                self.assertFalse(service.receiver_started((10**500, 0), 'avr-tcp'))
+                self.assertEqual(service.status()['queued'], 0)
+
     def test_provider_retry_delay_never_shortens_local_interval_or_provider_hint(self):
         self.assertEqual(PlaneFinderService._retry_delay(2, 15, 15), 15)
         self.assertEqual(PlaneFinderService._retry_delay(120, 15, 15), 120)

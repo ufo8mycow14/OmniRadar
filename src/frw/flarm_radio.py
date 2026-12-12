@@ -15,7 +15,7 @@ import struct
 import subprocess
 import threading
 import time
-from typing import Callable
+from typing import Callable, IO
 
 
 AU_CHANNELS = 24
@@ -225,7 +225,7 @@ class AustraliaFlarmScheduler:
         return not stop_event.wait(remaining)
 
 
-def read_exact(stream, length: int) -> bytes:
+def read_exact(stream: IO[bytes], length: int) -> bytes:
     """Read a bounded fixed-size helper record, tolerating short pipe reads."""
     if length < 0 or length > 4096:
         raise ValueError('Requested FLARM record size is outside the bounded range.')
@@ -248,7 +248,7 @@ class FlarmIqSession:
                  primary_serial: str = '', primary_key: str = '',
                  scheduler: AustraliaFlarmScheduler | None = None,
                  on_frame: Callable[[FlarmCapture], None], on_status: Callable[[str, str], None] | None = None,
-                 popen: Callable = subprocess.Popen):
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen) -> None:
         if device_index < 0 or primary_index == device_index:
             raise ValueError('Select a valid secondary RTL-SDR that differs from the primary receiver.')
         if not isinstance(device_key, str) or not _DEVICE_KEY.fullmatch(device_key):
@@ -275,13 +275,13 @@ class FlarmIqSession:
         self.on_status = on_status or (lambda _state, _message: None)
         self._popen = popen
         self._stop = threading.Event()
-        self._process = None
+        self._process: subprocess.Popen[bytes] | None = None
         self._clock_guard = UtcMonotonicGuard()
         self._stderr_lock = threading.Lock()
         self._stderr_tail: list[str] = []
         self._first_capture_valid = False
 
-    def _drain_stderr(self, stream):
+    def _drain_stderr(self, stream: IO[bytes] | IO[str] | None) -> None:
         if stream is None:
             return
         while True:
@@ -294,12 +294,12 @@ class FlarmIqSession:
                 self._stderr_tail.append(line.rstrip()[:500])
                 del self._stderr_tail[:-32]
 
-    def _helper_error(self, base):
+    def _helper_error(self, base: str) -> str:
         with self._stderr_lock:
             detail = '\n'.join(self._stderr_tail[-8:])
         return f'{base}\n{detail}' if detail else base
 
-    def stop(self):
+    def stop(self) -> None:
         self._stop.set()
         process = self._process
         if process and process.stdin:
@@ -315,7 +315,7 @@ class FlarmIqSession:
             except OSError:
                 pass
 
-    def run(self):
+    def run(self) -> None:
         """Run until stopped or a framing/tuner error occurs; errors are explicit."""
         argv = [
             self.executable, '--device-index', str(self.device_index),
@@ -336,6 +336,8 @@ class FlarmIqSession:
         stderr_thread.start()
         self.on_status('starting', 'Starting the secondary FLARM receiver.')
         try:
+            if process.stdin is None or process.stdout is None:
+                raise RuntimeError('FLARM receiver helper did not open its data streams.')
             while not self._stop.is_set():
                 if process.poll() is not None:
                     raise RuntimeError(f'FLARM receiver helper exited with status {process.returncode}.')

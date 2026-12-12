@@ -197,6 +197,40 @@ class NativeMapTests(unittest.TestCase):
                 self.assertTrue(self.map.key_button.isVisible())
                 self.assertEqual(self.map.summary.isVisible(), width == 1050)
 
+    def test_weather_overlays_clear_attribution_and_controls_at_short_heights(self):
+        from frw.native_weather import MarineWeatherCard, WeatherCard
+        marine = MarineWeatherCard()
+        marine.set_feed({'weather_card': dict(title='Marine weather', mmsi='123456789', channel='B',
+            connected=False, received_utc='2026-01-02 03:04:05', summary='Wind 18 kt · Waves 1.6 m · ' * 6)})
+        self.assertIn('Disconnected', marine.source.text())
+        airport = WeatherCard()
+        self.addCleanup(airport.finish)
+        for traffic, card in (('sea', marine), ('both', marine), ('air', airport)):
+            self.map.set_shipping(traffic, [])
+            if card.parent() is None:
+                self.map.add_overlay(card, 'weather-bottom-right')
+            card.show()
+            for width, height in ((480, 420), (384, 320), (300, 260), (1050, 620)):
+                with self.subTest(traffic=traffic, size=(width, height)):
+                    self.map.resize(width, height)
+                    self.app.processEvents()
+                    self.map.refresh_overlays()
+                    self.app.processEvents()
+                    self.assertTrue(self.map.canvas.rect().contains(card.geometry()))
+                    for span in (44, 110):
+                        scale = self.map.canvas._scale_rect(span).toAlignedRect()
+                        self.assertFalse(card.geometry().intersects(scale), (card.geometry(), scale))
+                        self.assertTrue(self.map.canvas.rect().contains(scale))
+                    for other in (self.map.view_switch, self.map._controls, self.map.attribution):
+                        self.assertFalse(card.geometry().intersects(other.geometry()), (card.geometry(), other.geometry()))
+                    if width == 300:
+                        self.assertGreater(card.verticalScrollBar().maximum(), 0)
+                    if width == 1050:
+                        self.assertEqual(card.width(), card.preferred_width)
+            card.hide()
+            self.map.refresh_overlays()
+            self.assertFalse(self.map.canvas.scale_left)
+
     def test_radar_labels_use_reported_values_and_keep_preferences(self):
         from frw.display import radar_label_lines
         row = dict(icao='ABC002', callsign=' ', altitude=0, groundspeed=0)

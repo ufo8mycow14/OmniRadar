@@ -1,5 +1,6 @@
 """Offline transport tests; every response is supplied by an in-memory opener."""
 from email.message import Message
+from http.client import IncompleteRead
 import json
 import gzip
 from pathlib import Path
@@ -194,7 +195,7 @@ class PlaneFinderTransportTests(unittest.TestCase):
 
     def test_extreme_retry_after_stays_finite_and_malformed_value_is_ignored(self):
         headers = Message()
-        headers['Retry-After'] = '999999999999999999999999999999999999999999'
+        headers['Retry-After'] = '9' * 5000
         opener = FakeOpener(HTTPError(ENDPOINT, 429, 'limited', headers, None))
         transport = PlaneFinderTransport('CODE', opener=opener, clock=lambda: self.NOW)
         result = transport.submit_observations([
@@ -212,6 +213,27 @@ class PlaneFinderTransportTests(unittest.TestCase):
              'longitude': 138.6, 'field_ages': {'latitude': 0, 'longitude': 0}},
         ], receiver_location=(0, 0), receiver_format='avr-tcp')
         self.assertIsNone(result.retry_after)
+
+    def test_incomplete_reply_is_never_an_acceptance_or_a_response_body_leak(self):
+        observation = {'icao':'40621D', 'timestamp':self.NOW, 'callsign':'TEST', 'field_ages':{'callsign':0}}
+        headers = Message()
+        headers['Content-Length'] = '512'
+        for response in (IncompleteRead(b'private'), FakeResponse(headers=headers)):
+            with self.subTest(response=type(response).__name__):
+                transport = PlaneFinderTransport('CODE', opener=FakeOpener(response), clock=lambda: self.NOW)
+                with self.assertRaises(PlaneFinderTransportError) as caught:
+                    transport.submit_observations([observation], receiver_location=(0, 0), receiver_format='avr-tcp')
+                self.assertNotIn('private', str(caught.exception))
+
+    def test_extreme_numbers_do_not_discard_valid_fields_or_create_stale_positions(self):
+        opener = FakeOpener(FakeResponse())
+        transport = PlaneFinderTransport('CODE', opener=opener, clock=lambda: self.NOW)
+        observation = {'icao':'40621D', 'timestamp':self.NOW, 'callsign':'TEST', 'altitude_baro':10**500,
+                       'longitude':0, 'latitude':0, 'field_ages':{'callsign':0, 'altitude_baro':0, 'latitude':0, 'longitude':10**500}}
+        result = transport.submit_observations([observation], receiver_location=(0, 0), receiver_format='avr-tcp')
+        self.assertTrue(result.accepted)
+        row = json.loads(gzip.decompress(opener.request.data))['aircraft_list']['40621D']
+        self.assertEqual(row, {'callsign':'TEST', 'last_seen_time':self.NOW})
 
     def test_other_http_errors_are_typed_and_do_not_expose_response_body(self):
         opener = FakeOpener(HTTPError(ENDPOINT, 503, 'unavailable', Message(), None))

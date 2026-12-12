@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from frw.flarm_legacy import decode_legacy
 
@@ -34,6 +34,16 @@ class FlarmLegacyTests(unittest.TestCase):
             'source': 'flarm-local', 'identity': '123456',
             'privacy_allowed': False, 'no_track': True, 'timestamp': self.now,
         })
+
+    def test_extreme_receiver_values_are_discarded_without_interrupting_input(self):
+        valid = dict(rx_utc=self.utc, station_lat=-34.9, station_lon=138.6,
+                     geoid_separation_m=0, now=self.now)
+        for name in valid:
+            with self.subTest(field=name):
+                self.assertIsNone(decode_legacy(_SOFTRF_V7_ALLOWED, **{**valid, name: 10 ** 500}))
+        outside_utc = datetime.min.replace(tzinfo=timezone(timedelta(hours=1)))
+        self.assertIsNone(decode_legacy(_SOFTRF_V7_ALLOWED, **{**valid, 'rx_utc': outside_utc}))
+        self.assertIsNotNone(decode_legacy(_SOFTRF_V7_ALLOWED, **valid))
 
     def test_v7_pinned_softrf_reference_vector_decodes_expected_fields(self):
         # Static output from pinned SoftRF firmware Legacy.cpp::legacy_encode

@@ -15,6 +15,8 @@ flowchart LR
     extra[Additional radio sources] --> parser
     extra --> acars[Aircraft message store]
     parser --> ships[Shipping display merge]
+    parser -->|Recent local VDM weather only| wx[Latest report in memory]
+    wx -->|One hour maximum| ships
     parser -->|Fresh local AIS only| watches[Ship watches and session events]
     watches --> controller
     aishub[AISHub contributor API] -->|Expiring overlay| ships
@@ -26,6 +28,7 @@ flowchart LR
     acars --> controller
     results --> controller
     controller --> qt[Qt workers and QPainter map]
+    metar[Airport METAR by ICAO code] -->|Separate airport card| qt
     controller --> http[Loopback HTTP adapter]
     http --> browser[Browser panels and Leaflet map]
 ```
@@ -46,6 +49,8 @@ flowchart LR
 ## Three map views, one position
 
 Traffic selection is separate from the projection. Entering Sea selects Marine Radar once; a feed refresh never resets the display. Leaving Sea restores the earlier Air or Air + sea view. The desktop and browser keep those preferences locally. No display choice starts an input or shares observations.
+
+Marine WX reads one summary from the same local AIS snapshot as the ship list. A monotonic expiry keeps the card independent of clock changes and message list churn. The station reports disconnection rather than implying new measurements. No provider request or sharing queue is involved. The desktop airport card separately caches observations by ICAO code. Automatic requests are spaced ten minutes apart per listed airport; an explicit refresh bypasses that wait. A late reply cannot replace the newly selected airport’s reading.
 
 Marine Radar uses the same flat Web Mercator positions as ATC Radar. A north-up bearing scale and three or four rings use the local map scale at the viewport centre, not an assumed own-ship position. Distances are approximate, especially at high latitudes and wide zooms. The overlay moves with the viewport; the antenna and AIS markers stay at their geographic coordinates. The short course stroke has a fixed length, not a time or distance prediction. Missing positions do not create contacts.
 

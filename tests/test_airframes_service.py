@@ -99,7 +99,26 @@ class AirframesServiceTests(unittest.TestCase):
         recovered = self.receiver.airframes_service()
         self.assertTrue(recovered.preferences()['settings_error'])
         recovered.configure({'share_enabled': False})
+        self.assertEqual(recovered._path.read_text(), '{"protected_key":"not base64"}')
+        self.assertTrue(recovered.preferences()['settings_error'])
+        with self.assertRaises(ConfigError):
+            recovered.configure({'lookup_enabled': True})
+        recovered.configure({'api_key': ''})
         self.assertFalse(recovered.preferences()['settings_error'])
+
+    def test_unreadable_account_is_preserved_when_saving_receivers(self):
+        for broken in ('[' * 1400, '{"protected_key":"YmFk"}', '{"share_enabled":1}'):
+            with self.subTest(length=len(broken)):
+                self.service._path.write_text(broken)
+                self.receiver._airframes_service = None
+                with patch('frw.airframes.protect', return_value=b'bad\nkey'):
+                    recovered = self.receiver.airframes_service()
+                self.assertTrue(recovered.preferences()['settings_error'])
+                profile = {'protocol': 'acars', 'name': 'ACARS', 'source': 'udp'}
+                self.assertEqual(len(recovered.configure({'profiles': [profile]})['profiles']), 1)
+                self.assertEqual(recovered._path.read_text(), broken)
+                self.assertFalse(recovered.preferences()['share_enabled'])
+                self.assertFalse(recovered.preferences()['lookup_enabled'])
 
     def test_unreadable_optional_source_database_keeps_primary_status_available(self):
         self.service._path.write_text('{}')

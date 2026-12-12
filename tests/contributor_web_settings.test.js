@@ -29,6 +29,51 @@ assert.match(html, /<div [^>]*id="planefinder-card"[^>]*hidden>/);
 assert.match(html, /<div id="shared-output-panel" hidden>\s*<form id="shared-output" aria-labelledby="network-title">/);
 assert.match(html, /<div id="aircraft-details"[^>]*role="dialog"[^>]*aria-labelledby="detail-callsign"/);
 const workspace = fs.readFileSync('src/frw/web/console.js', 'utf8');
+assert.deepEqual([...html.matchAll(/id="view-(?:atc|marine|map)"[^>]*>([^<]+)<\/button>/g)].map(match => match[1]),
+  ['ATC Radar', 'Marine Radar', 'Map 3D']);
+assert.match(html, /id="view-atc" aria-pressed="true"/);
+{
+  const document = {activeElement: null};
+  const nodes = new Map();
+  function byId(id) {
+    if (!nodes.has(id)) nodes.set(id, {
+      id, hidden: true, setAttribute(name, value) { this[name] = value; },
+      focus() { document.activeElement = this; },
+      contains(element) { return element?.id === 'sea-wx-close'; },
+    });
+    return nodes.get(id);
+  }
+  const begin = workspace.indexOf('function weatherCard(');
+  const end = workspace.indexOf('function mount(', begin);
+  assert.ok(begin >= 0 && end > begin);
+  const createCard = vm.runInNewContext(workspace.slice(begin, end) + '\nweatherCard', {document, byId});
+  let opened = 0;
+  const update = createCard(() => { opened += 1; });
+  const wx = byId('sea-wx'), card = byId('sea-weather');
+  update('air', {});
+  assert.ok(wx.hidden && card.hidden);
+  update('sea', {active: 1});
+  assert.equal(wx.hidden, false);
+  wx.onclick();
+  assert.equal(wx['aria-expanded'], 'true');
+  assert.equal(document.activeElement, byId('sea-wx-close'));
+  assert.match(byId('sea-weather-summary').textContent, /Waiting/);
+  update('both', {weather_card: {mmsi: '123456789', channel: 'B', received_utc: '12:01:02', summary: 'Wind 18 kt'}});
+  assert.match(byId('sea-weather-source').textContent, /123456789 · AIS B · Disconnected/);
+  assert.equal(byId('sea-weather-summary').textContent, 'Wind 18 kt');
+  assert.equal(byId('sea-weather-received').textContent, 'Received 12:01:02 UTC');
+  update('sea', {error: 'Unavailable'});
+  assert.equal(byId('sea-weather-source').textContent, '');
+  assert.equal(byId('sea-weather-received').textContent, '');
+  card.onkeydown({key: 'Escape', stopPropagation() {}});
+  assert.ok(card.hidden && document.activeElement === wx);
+  wx.onclick();
+  byId('sea-wx-messages').onclick();
+  assert.ok(opened === 1 && card.hidden);
+  wx.onclick();
+  update('air', {});
+  assert.ok(card.hidden && wx.hidden && document.activeElement === byId('traffic-mode'));
+}
 for (const provider of ['FlightAware', 'OpenSky Network']) {
   assert.ok(workspace.includes(`['${provider}','shared-output-panel']`));
 }

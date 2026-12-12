@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -93,6 +94,49 @@ def _weather_frame(kind=8, *, unavailable=False):
 
 
 class AISReportTests(unittest.TestCase):
+    def test_wx_keeps_a_bounded_local_summary_separate_from_position_chatter(self):
+        with tempfile.TemporaryDirectory() as directory, patch('frw.radio_sources.time.monotonic', return_value=100) as tick:
+            owner = RadioSources(directory)
+            profile = validate_profile(dict(protocol='ais', source='serial', serial_port='COM5'))
+            worker = _ProfileWorker(owner, profile)
+            weather = _weather_frame()
+            body = weather[1:].split('*')[0].replace('AIVDM', 'AIVDO')
+            self.assertTrue(worker._accept_nmea(f'!{body}*{_checksum(body)}', None))
+            self.assertIsNone(owner.shipping()['weather_card'])
+            self.assertTrue(worker._accept_nmea(weather, None))
+            for _ in range(105):
+                self.assertTrue(worker._accept_nmea(_class_a(), None))
+            feed = owner.shipping()
+            self.assertFalse(any(row['category'] == 'Weather' for row in feed['messages']))
+            card = feed['weather_card']
+            self.assertIn('Wind 18 kt', card['summary'])
+            self.assertIn('Waves 1.6 m', card['summary'])
+            self.assertIn('Current 2.4 kt', card['summary'])
+            self.assertEqual(card['mmsi'], '123456789')
+            self.assertEqual(card['channel'], 'B')
+            self.assertNotIn('raw_nmea', card)
+            self.assertNotIn('source_id', card)
+            self.assertFalse(card['connected'])
+            card['summary'] = 'Modified by caller'
+            self.assertIn('Wind 18 kt', owner.shipping()['weather_card']['summary'])
+            tick.return_value = 3700
+            self.assertIsNone(owner.shipping()['weather_card'])
+            tick.return_value = 101
+            self.assertIsNone(owner.shipping()['weather_card'])
+
+    def test_wx_accepts_verified_weather_not_old_or_invalid_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            owner = RadioSources(directory)
+            profile = validate_profile(dict(protocol='ais', source='serial', serial_port='COM5'))
+            envelope = {'class':'AIS', 'device':'AIS-catcher', 'nmea':[_weather_frame()]}
+            self.assertTrue(owner._accept(profile, dict(envelope, rxuxtime=10)))
+            self.assertFalse(owner._accept(profile, dict(envelope, nmea=[_weather_frame()[:-2] + 'ZZ'])))
+            self.assertIsNone(owner.shipping()['weather_card'])
+            self.assertTrue(owner._accept(profile, envelope))
+            self.assertIn('Wind 18 kt', owner.shipping()['weather_card']['summary'])
+            owner.stop()
+            self.assertIsNone(owner.shipping()['weather_card'])
+
     def test_all_27_message_types_are_json_and_retain_wire_identity(self):
         sizes = [168, 168, 168, 168, 424, 104, 72, 72, 168, 72, 168, 78, 72, 46,
                  88, 96, 80, 168, 312, 72, 272, 168, 160, 160, 56, 80, 96]
@@ -333,6 +377,19 @@ class AISReportTests(unittest.TestCase):
         self.assertEqual(receiver.feed_json({**payload, "nmea": []}), [])
         self.assertEqual(receiver.feed_json({"class": "AIS", "device": "AIS-catcher",
                                              "mmsi": 366967102, "latitude": 1, "longitude": 2}), [])
+
+    def test_decoder_numbers_outside_ais_ranges_do_not_override_verified_fields(self):
+        receiver = AISReceiver()
+        body = dict(type='ais', msg_type=1, mmsi=366967102, nmea=[_class_a()],
+                    details=dict(lat=10**500, lon=270, sog_kt=-5, cog_deg=360, draught_m=999))
+        message = dict(mode='ais', body=body)
+        for stamp in (10**500, float('inf'), False, -1):
+            self.assertEqual(receiver.feed_json(message, received_at=stamp), [])
+        row, = receiver.feed_json(message, received_at=110)
+        verified, = AISReceiver().feed_nmea(_class_a(), received_at=110)
+        for key in ('latitude', 'longitude', 'speed_over_ground_knots', 'course_over_ground_deg', 'draught_metres'):
+            self.assertEqual(row.get(key), verified.get(key))
+        self.assertNotIn('lat', row['xng_details'])
 
     def test_xng_json_message_envelope_renders_vessel_and_keeps_decoder_details(self):
         receiver = AISReceiver()

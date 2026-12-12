@@ -74,12 +74,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         type(self).requests.append(self.path)
+        encoded = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         if type(self).redirect:
             self.send_response(302)
             self.send_header('Location', '/redirect-target')
+            self.send_header('Content-Length', '0')
             self.end_headers()
             return
-        encoded = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         if self.path == '/ng-client/auth.php':
             self.server.received = parse_qs(encoded.decode('ascii'))
             self.server.user_agent = self.headers['User-Agent']

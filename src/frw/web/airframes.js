@@ -661,9 +661,9 @@
         sharingToggle.checked = state.settings.share_enabled;
         lookupToggle.checked = state.settings.lookup_enabled;
         keyInput.value = '';
-        keyState.textContent = state.settings.has_api_key
+        keyState.textContent = data.settings?.settings_error || (state.settings.has_api_key
           ? 'A key is stored securely. It is never displayed here.'
-          : 'No key is stored. Public aircraft lookups and catalogue queries remain available.';
+          : 'No key is stored. Public aircraft lookups and catalogue queries remain available.');
         renderProfiles();
         renderStatus(data);
         state.loaded = true;

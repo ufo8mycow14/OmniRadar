@@ -7,6 +7,8 @@ import os
 import sys
 from ctypes import wintypes
 from pathlib import Path
+from types import TracebackType
+from typing import Self
 
 
 WAIT_OBJECT_0 = 0x00000000
@@ -38,7 +40,7 @@ class _SECURITY_ATTRIBUTES(ctypes.Structure):
     ]
 
 
-def _win_api():
+def _win_api() -> tuple[ctypes.CDLL, ctypes.CDLL]:
     if sys.platform != 'win32':
         raise OSError('Profile instance coordination is available on Windows only.')
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -77,7 +79,7 @@ def _win_api():
     return kernel, advapi
 
 
-def _current_user_sid(kernel, advapi):
+def _current_user_sid(kernel: ctypes.CDLL, advapi: ctypes.CDLL) -> str:
     if sys.platform != 'win32':
         raise OSError('User security identifiers require Windows.')
     token = wintypes.HANDLE()
@@ -96,6 +98,8 @@ def _current_user_sid(kernel, advapi):
         if not advapi.ConvertSidToStringSidW(sid_pointer, ctypes.byref(rendered)):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
+            if not rendered.value:
+                raise OSError('The current user security identifier is unavailable.')
             return rendered.value
         finally:
             kernel.LocalFree(ctypes.cast(rendered, ctypes.c_void_p))
@@ -132,12 +136,12 @@ class ProfileInstance:
         digest = hashlib.sha256(identity).hexdigest()
         self._mutex_name = 'Global\\FlightRadar24-' + digest + '-mutex'
         self._event_name = 'Global\\FlightRadar24-' + digest + '-activate'
-        self._mutex = None
-        self._event = None
-        self._owner_thread = None
+        self._mutex: int | None = None
+        self._event: int | None = None
+        self._owner_thread: int | None = None
         self._create_objects()
 
-    def _init_posix(self):
+    def _init_posix(self) -> None:
         if sys.platform != 'linux':
             raise OSError('Profile instance coordination is currently supported on Windows and Linux.')
         import socket
@@ -166,11 +170,11 @@ class ProfileInstance:
                 raise PermissionError('Cannot create a private per-user instance directory.')
         self._posix_lock_path = base / f'flightradar24-{digest}.lock'
         self._posix_socket_path = base / f'flightradar24-{digest}.sock'
-        self._posix_lock = None
-        self._posix_socket = None
+        self._posix_lock: int | None = None
+        self._posix_socket: socket.socket | None = None
         self._posix_socket_type = socket
 
-    def _acquire_posix(self):
+    def _acquire_posix(self) -> bool:
         if sys.platform != 'linux':
             raise OSError('The POSIX profile lock requires Linux.')
         import fcntl
@@ -198,7 +202,7 @@ class ProfileInstance:
         self._acquired = True
         return True
 
-    def _create_handle(self, name: str, event: bool):
+    def _create_handle(self, name: str, event: bool) -> int:
         if sys.platform != 'win32':
             raise OSError('Named profile handles require Windows.')
         descriptor = ctypes.c_void_p()
@@ -215,11 +219,11 @@ class ProfileInstance:
                 handle = self._kernel.CreateMutexW(ctypes.byref(attributes), False, name)
             if not handle:
                 raise ctypes.WinError(ctypes.get_last_error())
-            return handle
+            return int(handle)
         finally:
             self._kernel.LocalFree(descriptor)
 
-    def _create_objects(self):
+    def _create_objects(self) -> None:
         if sys.platform != 'win32':
             raise OSError('Named profile handles require Windows.')
         try:
@@ -284,7 +288,7 @@ class ProfileInstance:
             raise ctypes.WinError(ctypes.get_last_error())
         raise OSError(f'Unexpected Windows event wait result: 0x{result:08X}')
 
-    def _close_handles(self):
+    def _close_handles(self) -> None:
         if sys.platform != 'win32':
             return
         for attribute in ('_event', '_mutex'):
@@ -293,7 +297,7 @@ class ProfileInstance:
                 self._kernel.CloseHandle(handle)
                 setattr(self, attribute, None)
 
-    def close(self):
+    def close(self) -> None:
         if sys.platform != 'win32':
             if self._closed: return
             if self._posix_socket:
@@ -318,12 +322,13 @@ class ProfileInstance:
         self._close_handles()
         self._closed = True
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         if not self.acquire():
             self.close()
             raise RuntimeError('Another OmniRadar instance owns this profile.')
         return self
 
-    def __exit__(self, exc_type, exc, tb):
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None,
+                 tb: TracebackType | None) -> None:
         self.close()
 

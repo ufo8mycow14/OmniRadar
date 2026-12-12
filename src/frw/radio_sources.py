@@ -46,6 +46,7 @@ MAX_PROFILES = 8
 MAX_LINE_BYTES = 64 * 1024
 MAX_DATAGRAM_BYTES = 65_535
 MAX_MESSAGES = 100
+MARINE_WEATHER_TTL = 3600
 MAX_IDENTITIES = 5000
 IDENTITY_TTL = 30 * 60
 PROTOCOLS = frozenset((
@@ -469,6 +470,7 @@ class RadioSources:
         self._workers: dict[str, _ProfileWorker] = {}
         self._events: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
         self._marine_events: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
+        self._marine_weather: tuple[float, str, dict[str, str]] | None = None
         self._identities: OrderedDict[str, Record] = OrderedDict()
         self._selection_revision = 0
         self._initialize()
@@ -557,6 +559,7 @@ class RadioSources:
             connection.close()
         with self._lock:
             self._profiles = {item["id"]: item for item in normalized}
+            self._marine_weather = None
         # Saving configuration does not change active radio processes.
         return self.settings()
 
@@ -709,6 +712,8 @@ class RadioSources:
             remaining = {key: worker for key, worker in self._workers.items()
                          if worker.thread.is_alive() or worker.claims_device}
             self._workers = remaining
+            if not remaining:
+                self._marine_weather = None
             if workers and not remaining:
                 self._identities.clear()
                 self.gps_fixes.clear()
@@ -735,6 +740,18 @@ class RadioSources:
         with self._lock:
             return [copy.deepcopy(value) for value in self._marine_events]
 
+    def _record_ais_locked(self, report: Record, *, recent: bool) -> None:
+        self._marine_events.append(copy.deepcopy(report))
+        if (not recent or report.get('own_vessel') or report.get('category') != 'Weather'
+                or report.get('data_source') != 'AIS'):
+            return
+        received = datetime.fromtimestamp(report['received_at'], timezone.utc)
+        self._marine_weather = (time.monotonic(), report['source_id'], {
+            'title': report['title'], 'mmsi': report['mmsi'], 'channel': report['channel'],
+            'received_utc': received.strftime('%Y-%m-%d %H:%M:%S'),
+            'summary': report.get('summary') or report['title'],
+        })
+
     def shipping(self, selected: str = '') -> Record:
         now = time.time()
         with self._lock:
@@ -747,10 +764,17 @@ class RadioSources:
                     for key in ('latitude', 'longitude', 'speed_over_ground_knots', 'course_over_ground_deg', 'heading_deg'):
                         row.pop(key, None)
             messages = [event for event in reversed(self._marine_events) if event.get('data_source') == 'AIS']
+            weather = None
+            if self._marine_weather is not None:
+                tick, source, card = self._marine_weather
+                if 0 <= time.monotonic() - tick < MARINE_WEATHER_TTL:
+                    weather = {**card, 'connected': source in active}
+                else:
+                    self._marine_weather = None
             fixes = [dict(fix) for key, fix in self.gps_fixes.items()
                      if key in active and 0 <= now - fix['received_at'] < 60]
             return {'profiles': profiles, 'tracks': rows, 'messages': copy.deepcopy(messages),
-                    'fixes': fixes, 'received_at': now, 'active': len(active)}
+                    'fixes': fixes, 'received_at': now, 'active': len(active), 'weather_card': weather}
 
     @staticmethod
     def _profile_status(profile: Record) -> Record:
@@ -844,6 +868,8 @@ class RadioSources:
         if protocol == "ais":
             if not self.ais_receiver:
                 return False
+            observed = payload.get('rxuxtime', timestamp)
+            recent = _number(observed, timestamp - 30, timestamp + 5)
             with self._lock:
                 try:
                     options = {"stream": stream} if stream is not None else {}
@@ -853,10 +879,10 @@ class RadioSources:
                     return False
                 if not rows:
                     return False
-                self._marine_events.extend(copy.deepcopy(rows))
+                for row in rows:
+                    self._record_ais_locked(row, recent=recent)
                 self._selection_revision += 1
-            observed = payload.get('rxuxtime', timestamp)
-            if type(observed) not in (int, float) or not timestamp - 30 <= observed <= timestamp + 5:
+            if not recent:
                 return True
             if self.ship_alert:
                 for row in rows:
@@ -1320,7 +1346,7 @@ class _ProfileWorker:
                 return False
             vessel, sentences = result
             if vessel is not None:
-                self.owner._marine_events.append(copy.deepcopy(vessel))
+                self.owner._record_ais_locked(vessel, recent=True)
                 self.owner._selection_revision += 1
         if (self.owner.marine_output and vessel and not vessel.get('own_vessel') and
                 self.profile['source'] == 'serial' and all(item.startswith('!AIVDM,') for item in sentences)):

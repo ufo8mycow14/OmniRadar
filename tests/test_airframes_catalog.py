@@ -167,6 +167,20 @@ class AirframesCatalogTests(unittest.TestCase):
             self.assertEqual(result["error_code"], expected)
             self.assertIsNone(opener.open.call_args.args[0].get_header("Authorization"))
 
+    def test_incomplete_or_unusable_json_cannot_reach_the_viewer(self):
+        opener = Mock()
+        response = Mock()
+        response.headers.get_content_type.return_value = 'application/json'
+        response.geturl.return_value = API_ROOT + '/v1/airframes/icao/A12B34'
+        opener.open.return_value.__enter__ = Mock(return_value=response)
+        opener.open.return_value.__exit__ = Mock(return_value=False)
+        for payload in (b'{}', b'[' * 1800, b'{"total":1e9999}', b'{"total":NaN}'):
+            with self.subTest(size=len(payload)):
+                response.headers.get.return_value = '15' if payload == b'{}' else None
+                response.read.return_value = payload
+                result = AirframesCatalogClient(opener=opener).query('airframe.icao', {'icao': 'A12B34'})
+                self.assertEqual(result.get('error_code'), 'invalid_response')
+
     def test_response_size_json_type_and_connection_errors_are_bounded(self):
         response = Mock()
         response.headers.get.return_value = str(MAX_RESPONSE_BYTES + 1)

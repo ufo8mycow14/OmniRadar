@@ -3,6 +3,8 @@ import copy
 import sys
 import unittest
 from email.message import Message
+from http.client import IncompleteRead
+from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -132,6 +134,61 @@ class AircraftPhotosTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         photos.lookup_aircraft_photos("VH-OQA", opener=opener, now=311)
         self.assertEqual(len(calls), 4)
+
+    def test_cache_does_not_share_mutable_data_with_the_display(self):
+        opener, calls = fake_opener()
+        first = photos.lookup_aircraft_photos("VH-OQA", opener=opener, now=10)
+        first["photos"][0]["author"] = "Edited"
+        second = photos.lookup_aircraft_photos("VH-OQA", opener=opener, now=11)
+        self.assertEqual(second["photos"][0]["author"], "Photographer")
+        second["photos"].clear()
+        self.assertEqual(photos.lookup_aircraft_photos("VH-OQA", opener=opener, now=12)["state"], "ready")
+        self.assertEqual(len(calls), 2)
+
+    def test_interrupted_search_or_thumbnail_can_be_retried(self):
+        for stage in ("application/json", "image/png"):
+            for short_body in (False, True):
+                with self.subTest(stage=stage, short_body=short_body):
+                    photos._CACHE.clear()
+                    normal, _ = fake_opener()
+
+                    def interrupted(request, timeout):
+                        response = normal(request, timeout)
+                        if response.headers.get_content_type() == stage:
+                            if not short_body:
+                                raise IncompleteRead(b"partial", 1)
+                            response.headers.replace_header("Content-Length", str(len(response.data) + 1))
+                        return response
+
+                    result = photos.lookup_aircraft_photos("VH-OQA", opener=interrupted, now=10)
+                    self.assertEqual(result["error_code"], "unavailable")
+                    self.assertEqual(photos.lookup_aircraft_photos("VH-OQA", opener=normal, now=11)["state"], "ready")
+
+    def test_rate_limits_cannot_escape_or_leave_responses_open(self):
+        for thumbnail in (False, True):
+            for value, delay in (("9" * 5000, 3600), ("²", None), (" 73 ", 73), (None, None)):
+                with self.subTest(thumbnail=thumbnail, delay=delay):
+                    body = BytesIO(b"provider detail")
+                    headers = Message()
+                    if value is not None:
+                        headers["Retry-After"] = value
+
+                    def limited(request, timeout):
+                        if thumbnail and request.full_url.startswith("https://commons.wikimedia.org/"):
+                            return Response(api_result(), "application/json")
+                        raise HTTPError(request.full_url, 429, "slow down", headers, body)
+
+                    result = photos.lookup_aircraft_photos("VH-OQA", opener=limited, now=10)
+                    self.assertEqual(result["error_code"], "rate_limited")
+                    self.assertEqual(result["retry_after"], delay)
+                    self.assertTrue(body.closed)
+                    self.assertFalse(photos._CACHE)
+
+    def test_unreadable_nested_search_does_not_escape(self):
+        opener, _ = fake_opener(api_data=b"[" * 2000 + b"]" * 2000)
+        result = photos.lookup_aircraft_photos("VH-OQA", opener=opener, now=10)
+        self.assertEqual(result["error_code"], "invalid_response")
+        self.assertFalse(photos._CACHE)
 
     def test_empty_search_is_reported(self):
         opener, _ = fake_opener(api_data=b'{"query":{"pages":{}}}')

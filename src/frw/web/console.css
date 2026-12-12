@@ -116,16 +116,44 @@ body:has(#page-overview:not([hidden])) #acars-widget > .panel-heading .workspace
 .map-wrap .leaflet-control-scale-line, .map-wrap .leaflet-control-attribution {
   background: var(--deep); color: var(--ice); text-shadow: none; border-color: #acd5de;
 }
-.map-wrap .leaflet-container .leaflet-control-attribution { font-size: 11px; line-height: 1.55; }
-.map-wrap .leaflet-control-attribution a { color: var(--foam); text-decoration: underline; text-underline-offset: 2px; }
+.map-wrap .leaflet-container .leaflet-control-attribution { font-size: 12px; line-height: 1.4; }
+.map-wrap .leaflet-control-attribution a {
+  display: inline-flex; align-items: center; vertical-align: middle; min-height: 44px; min-width: 44px;
+  color: var(--foam); text-decoration: underline; text-underline-offset: 2px;
+}
 .map-wrap .leaflet-control-attribution a:focus-visible { outline: 2px solid var(--sun); outline-offset: -1px; }
 .map-wrap .airspace-view { left: 68px; }
 .map-wrap { container-type: inline-size; }
-@container (max-width: 410px) {
-  .map-wrap .leaflet-bottom.leaflet-left { bottom: 40px; }
+.map-wrap #sea-wx, .map-wrap #sea-weather {
+  position: absolute; z-index: 620; color: var(--ice); background: var(--deep);
+  border: 1px solid #79b8b3; border-radius: 8px; box-shadow: 0 4px 12px #0006;
+}
+.map-wrap #sea-wx { left: 11px; top: 110px; min-width: 44px; min-height: 44px; padding: 4px; }
+.map-wrap #sea-wx[aria-expanded="true"] { background: var(--foam); color: var(--deep); }
+.map-wrap #sea-weather {
+  right: 10px; bottom: 54px; width: min(310px, calc(100% - 20px)); padding: 8px 12px 12px;
+  max-height: calc(100% - 134px); overflow: auto; overflow-wrap: anywhere; font-size: .94rem; line-height: 1.45;
+}
+#sea-weather > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#sea-weather strong { color: var(--foam); font-size: 1.02rem; }
+#sea-weather span:not(:empty) { display: block; margin: 4px 0 8px; }
+#sea-weather-summary { text-wrap: balance; }
+#sea-weather :is(#sea-weather-source,#sea-weather-received) { color: #b9d7e5; font-size: .86rem; }
+.map-wrap #sea-weather button { min-width: 44px; min-height: 44px; color: var(--ice); background: var(--surface); border: 1px solid #83abae; }
+.map-wrap #sea-weather #sea-wx-close { font-size: 1.4rem; padding: 0; }
+#sea-wx-messages { width: 100%; }
+.map-wrap :is(#sea-wx,#sea-weather button):focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
+@container (max-width: 540px) {
+  .map-wrap #sea-weather { bottom: 104px; max-height: calc(100% - 264px); }
+  .map-wrap .leaflet-bottom.leaflet-left { bottom: 26px; }
   .map-wrap .leaflet-bottom.leaflet-right { max-width: 100%; }
   .map-wrap .leaflet-container .leaflet-control-attribution { max-width: 100%; }
   .map-wrap .leaflet-control-attribution a { white-space: nowrap; }
+  .map-wrap:has(#sea-weather:not([hidden])) .leaflet-bottom.leaflet-left { bottom: auto; top: 12px; left: auto; right: 12px; }
+  .map-wrap:has(#sea-weather:not([hidden])) .leaflet-control-scale { margin: 0; }
+}
+@container (max-width: 418px) {
+  .map-wrap:has(#sea-weather:not([hidden])) .leaflet-bottom.leaflet-left { top: 70px; }
 }
 .map-wrap .airspace-view { max-width: calc(100% - 76px); }
 .map-wrap .airspace-view button { min-width: 0; white-space: normal; line-height: 1.15; }

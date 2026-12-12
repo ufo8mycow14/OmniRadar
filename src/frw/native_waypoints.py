@@ -1,16 +1,18 @@
 """Local waypoint source selection; importing never uploads the chosen file."""
+from collections.abc import Callable
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
-                              QLabel, QLineEdit, QPushButton, QVBoxLayout)
+                              QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget)
 
-from .waypoints import MAX_POINTS
+from .waypoints import MAX_POINTS, WaypointCatalog, WaypointStore
 from .native_settings import fit_dialog
 
 
 class WaypointDialog(QDialog):
     catalogChanged = Signal(object)
 
-    def __init__(self, store, parent=None):
+    def __init__(self, store: WaypointStore, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.store = store
         self.setWindowTitle('Aviation waypoint data')
@@ -55,11 +57,11 @@ class WaypointDialog(QDialog):
         self.refresh()
         fit_dialog(self, 680, self.sizeHint().height())
 
-    def refresh(self):
+    def refresh(self) -> None:
         catalog = self.store.catalog()
         self.summary.setText(f'{catalog.title}\n{len(catalog.points):,} waypoints · {catalog.caption}\nSource: {catalog.source}')
 
-    def change(self, operation):
+    def change(self, operation: Callable[[], WaypointCatalog]) -> None:
         try:
             catalog = operation()
             self.catalogChanged.emit(catalog)
@@ -68,7 +70,7 @@ class WaypointDialog(QDialog):
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.feedback.setText('Could not load waypoints: ' + str(error))
 
-    def import_file(self):
+    def import_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, 'Import waypoint file', '',
                     'Waypoint files (*.csv *.dat *.gz);;All files (*)')
         if path:

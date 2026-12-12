@@ -1,17 +1,21 @@
 """Display-only lookup of aircraft records from the documented Airframes API."""
 from __future__ import annotations
 
-import json
 import math
 import re
 import threading
 import time
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from collections import OrderedDict
+from collections.abc import Callable
+from copy import deepcopy
+from http.client import HTTPException, HTTPResponse
+from typing import Any, TypeGuard, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
+
+from .api_data_providers import Headers, _NoRedirectHandler, _finite, _retry_after, read_provider_json
 
 
 API_ROOT = "https://api.airframes.io/v1"
@@ -34,19 +38,18 @@ USER_AGENT = "OmniRadar Airframes API client"
 _ICAO_RE = re.compile(r"^[0-9A-F]{6}$")
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
-        return None
+Record = dict[str, Any]
+AirframesOpener = Callable[[Request, float], HTTPResponse]
 
 
-def _safe_text(value, limit=200):
+def _safe_text(value: object, limit: int = 200) -> str | None:
     if not isinstance(value, str):
         return None
     cleaned = " ".join(value.replace(chr(0), " ").split())
     return cleaned[:limit] if cleaned else None
 
 
-def _clean_airframe(value, requested_icao):
+def _clean_airframe(value: object, requested_icao: str) -> Record:
     if value is None or value == {}:
         return {"state": "not_found", "airframe": None,
                 "message": "Airframes has no record for this aircraft."}
@@ -59,8 +62,7 @@ def _clean_airframe(value, requested_icao):
                 "message": "Airframes returned a record that does not match this aircraft address."}
 
     raw_id = value.get("id")
-    airframe_id = raw_id if (isinstance(raw_id, (int, float)) and not isinstance(raw_id, bool)
-                             and math.isfinite(raw_id) and raw_id > 0) else None
+    airframe_id = raw_id if type(raw_id) is int and 0 < raw_id <= 2**63 - 1 else None
     airframe = {
         "id": airframe_id,
         "icao": requested_icao,
@@ -88,8 +90,9 @@ class AirframesLookup:
     Flight matching is not inferred from an airframe record.
     """
 
-    def __init__(self, api_key="", *, enabled=False, opener=None, timeout=DEFAULT_TIMEOUT,
-                 clock=None, wall_clock=None):
+    def __init__(self, api_key: str = "", *, enabled: bool = False, opener: AirframesOpener | None = None,
+                 timeout: float = DEFAULT_TIMEOUT, clock: Callable[[], float] | None = None,
+                 wall_clock: Callable[[], float] | None = None) -> None:
         self._lock = threading.RLock()
         self._condition = threading.Condition(self._lock)
         self._api_key = ""
@@ -99,26 +102,26 @@ class AirframesLookup:
         self._timeout = max(1.0, min(20.0, float(timeout)))
         self._clock = clock or time.monotonic
         self._wall_clock = wall_clock or time.time
-        self._cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
-        self._flight_cache: OrderedDict[tuple[str, str], tuple[float, dict]] = OrderedDict()
+        self._cache: OrderedDict[str, tuple[float, Record]] = OrderedDict()
+        self._flight_cache: OrderedDict[tuple[str, str], tuple[float, Record]] = OrderedDict()
         self._flight_in_flight: dict[tuple[str, str], int] = {}
-        self._failures: dict[str, tuple[float, dict]] = {}
+        self._failures: OrderedDict[str, tuple[float, Record]] = OrderedDict()
         self._in_flight: dict[str, int] = {}
         self._cooldown_until = 0.0
         self._cooldown_reason = ""
         self.configure(api_key, enabled=enabled)
 
     @staticmethod
-    def _open(request, timeout):
-        return build_opener(_NoRedirect()).open(request, timeout=timeout)
+    def _open(request: Request, timeout: float) -> HTTPResponse:
+        return cast(HTTPResponse, build_opener(_NoRedirectHandler()).open(request, timeout=timeout))
 
     @staticmethod
-    def _valid_key(api_key):
+    def valid_key(api_key: object) -> TypeGuard[str]:
         return (isinstance(api_key, str) and len(api_key) <= 4096
                 and all(33 <= ord(char) <= 126 for char in api_key))
 
-    def configure(self, api_key="", *, enabled=True):
-        if not self._valid_key(api_key):
+    def configure(self, api_key: str = "", *, enabled: bool = True) -> None:
+        if not self.valid_key(api_key):
             raise ValueError("Enter a valid Airframes API key.")
         if type(enabled) is not bool:
             raise ValueError("Airframes API enabled must be true or false.")
@@ -135,7 +138,7 @@ class AirframesLookup:
                 self._cooldown_reason = ""
                 self._condition.notify_all()
 
-    def preferences(self):
+    def preferences(self) -> dict[str, bool | int]:
         with self._lock:
             return {
                 "enabled": self._enabled,
@@ -143,7 +146,7 @@ class AirframesLookup:
                 "cache_seconds": AIRFRAME_CACHE_SECONDS,
             }
 
-    def cached_icao(self, icao):
+    def cached_icao(self, icao: object) -> Record | None:
         """Return a fresh cached lookup result for an ICAO24, without networking."""
         if not isinstance(icao, str) or not _ICAO_RE.fullmatch(icao.strip().upper()):
             return None
@@ -156,9 +159,10 @@ class AirframesLookup:
             if self._clock() - fetched_at >= AIRFRAME_CACHE_SECONDS:
                 self._cache.pop(requested, None)
                 return None
-            return json.loads(json.dumps(result))
+            return deepcopy(result)
 
-    def lookup_current_flight(self, icao, callsign, *, observed_at, tail=None):
+    def lookup_current_flight(self, icao: object, callsign: object, *, observed_at: object,
+                              tail: object = None) -> Record:
         """Enrich a recently received callsign from one exact aircraft-filtered API row.
 
         The cache-only airframe identity must already be ready. The API response includes
@@ -171,13 +175,12 @@ class AirframesLookup:
         if not requested_callsign:
             return self._flight_error("callsign_required", "A received callsign is needed to match flight details.")
         now_utc = self._wall_clock()
-        if (isinstance(observed_at, bool) or not isinstance(observed_at, (int, float))
-                or not math.isfinite(observed_at)
-                or now_utc - observed_at > MAX_LOCAL_CALLSIGN_AGE_SECONDS
-                or observed_at - now_utc > 60):
+        if not _finite(observed_at, now_utc - MAX_LOCAL_CALLSIGN_AGE_SECONDS, now_utc + 60):
             return self._flight_error("stale_observation", "The selected aircraft's callsign reception is missing or stale.")
 
-        airframe_result = self.cached_icao(requested_icao)
+        with self._lock:
+            identity_generation = self._generation
+            airframe_result = self.cached_icao(requested_icao)
         if not airframe_result or airframe_result.get("state") != "ready":
             return self._flight_error("airframe_required", "Look up this aircraft before requesting flight details.")
         airframe = airframe_result.get("airframe") or {}
@@ -197,6 +200,8 @@ class AirframesLookup:
                 generation = self._generation
                 if not self._enabled:
                     return self._flight_error("disabled", "Airframes lookups are turned off.")
+                if generation != identity_generation:
+                    return self._flight_error("stale", "Look up this aircraft again after changing settings.")
                 now = self._clock()
                 cached = self._flight_cache.get(key)
                 if cached and now - cached[0] < cached[1]["_cache_ttl"]:
@@ -228,22 +233,13 @@ class AirframesLookup:
                 elif response.headers.get_content_type().casefold() != "application/json":
                     result = self._flight_error("invalid_response", "Airframes returned an unexpected flight response.")
                 else:
-                    content_length = response.headers.get("Content-Length")
-                    if (content_length is not None
-                            and (not content_length.isdigit() or int(content_length) > FLIGHT_RESPONSE_LIMIT)):
-                        result = self._flight_error("invalid_response", "Airframes returned an oversized flight response.")
-                    else:
-                        raw_body = response.read(FLIGHT_RESPONSE_LIMIT + 1)
-                        if len(raw_body) > FLIGHT_RESPONSE_LIMIT:
-                            result = self._flight_error("invalid_response", "Airframes returned an oversized flight response.")
-                        else:
-                            payload = json.loads(raw_body.decode("utf-8"))
-                            rows = payload if isinstance(payload, list) else []
-                            result = self._clean_current_flight(
-                                rows, requested_icao, airframe_id, known_tail,
-                                requested_callsign, observed_at, now_utc)
-                            del rows, payload, raw_body
+                    rows = read_provider_json(response, FLIGHT_RESPONSE_LIMIT)
+                    if not isinstance(rows, list):
+                        raise ValueError('Expected Airframes messages.')
+                    result = self._clean_current_flight(rows, requested_icao, airframe_id, known_tail,
+                                                        requested_callsign, observed_at, now_utc)
         except HTTPError as error:
+            error.close()
             if error.code == 401:
                 code = "api_key_required" if not api_key else "unauthorized"
                 message = "Airframes requires an API key for selected flight data." if not api_key else "Airframes did not accept the saved API key."
@@ -266,7 +262,7 @@ class AirframesLookup:
         except (URLError, TimeoutError, OSError):
             result = self._flight_error("unavailable", "Airframes could not be reached for flight details.")
             cooldown = TRANSIENT_COOLDOWN_SECONDS
-        except (UnicodeError, json.JSONDecodeError, ValueError, TypeError):
+        except (HTTPException, ValueError, TypeError, OverflowError, RecursionError):
             result = self._flight_error("invalid_response", "Airframes returned an unreadable flight response.")
 
         with self._condition:
@@ -290,8 +286,8 @@ class AirframesLookup:
                     self._flight_cache.popitem(last=False)
         return self._public_flight_result(result)
 
-    def _clean_current_flight(self, rows, requested_icao, airframe_id, known_tail,
-                              requested_callsign, observed_at, now_utc):
+    def _clean_current_flight(self, rows: list[object], requested_icao: str, airframe_id: int,
+                              known_tail: str, requested_callsign: str, observed_at: float, now_utc: float) -> Record:
         if not rows:
             return self._flight_error("not_found", "Airframes has no recent flight matching this aircraft.", state="not_found")
         row = rows[0]
@@ -300,7 +296,7 @@ class AirframesLookup:
         identity = row.get("airframe")
         if (not isinstance(identity, dict) or not isinstance(identity.get("icao"), str)
                 or identity["icao"].strip().upper() != requested_icao
-                or identity.get("id") != airframe_id):
+                or type(identity.get("id")) is not int or identity.get("id") != airframe_id):
             return self._flight_error("identity_mismatch", "Airframes returned a flight for a different aircraft.")
         returned_tail = self._normalize_tail(identity.get("tail") or row.get("tail"))
         if known_tail and returned_tail and returned_tail != known_tail:
@@ -334,7 +330,7 @@ class AirframesLookup:
                                   if isinstance(flight.get(name), str) and flight[name].strip()), requested_callsign)
         airline = flight.get("airline")
         airline_name = airline.get("name") if isinstance(airline, dict) else airline
-        result = {
+        result: Record = {
             "state": "ready",
             "source": "Airframes flight record",
             "message": ("Matched by ICAO address and callsign; Airframes receiver-reported message time is recent."
@@ -365,16 +361,16 @@ class AirframesLookup:
         return result
 
     @staticmethod
-    def _normalize_callsign(value):
+    def _normalize_callsign(value: object) -> str:
         return value.strip().upper() if isinstance(value, str) else ""
 
     @staticmethod
-    def _normalize_tail(value):
+    def _normalize_tail(value: object) -> str:
         return re.sub(r"[^A-Z0-9]", "", value.upper()) if isinstance(value, str) else ""
 
     @staticmethod
-    def _parse_timestamp(value):
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+    def _parse_timestamp(value: object) -> float | None:
+        if _finite(value, 0, 253402300799999):
             return value / 1000 if value > 100_000_000_000 else value
         if not isinstance(value, str) or not value.strip():
             return None
@@ -383,11 +379,11 @@ class AirframesLookup:
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=timezone.utc)
             return parsed.timestamp()
-        except (ValueError, OverflowError):
+        except (ValueError, OverflowError, OSError):
             return None
 
     @staticmethod
-    def _choose_time(record, *fields):
+    def _choose_time(record: Record, *fields: str) -> tuple[str | None, str | None]:
         for field, kind in zip(fields[::2], fields[1::2]):
             value = _safe_text(record.get(field), 40)
             if value and AirframesLookup._parse_timestamp(value) is not None:
@@ -395,31 +391,31 @@ class AirframesLookup:
         return None, None
 
     @staticmethod
-    def _request_headers(api_key=""):
+    def _request_headers(api_key: str = "") -> dict[str, str]:
         headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         return headers
 
     @staticmethod
-    def _flight_error(code, message, retry_after=None, *, state="error"):
-        result = {"state": state, "source": "Airframes", "error_code": code, "message": message}
+    def _flight_error(code: str, message: str, retry_after: int | None = None, *, state: str = "error") -> Record:
+        result: Record = {"state": state, "source": "Airframes", "error_code": code, "message": message}
         if retry_after is not None:
             result["retry_after"] = retry_after
         return result
 
     @staticmethod
-    def _public_flight_result(result):
+    def _public_flight_result(result: Record) -> Record:
         return {key: value for key, value in result.items() if key != "_cache_ttl"}
 
-    def _flight_cooldown_result(self, now):
+    def _flight_cooldown_result(self, now: float) -> Record:
         result = self._flight_error(
             "cooldown", "Airframes flight lookups are paused briefly after a service response.",
             max(1, math.ceil(self._cooldown_until - now)))
         result["cooldown_reason"] = self._cooldown_reason
         return result
 
-    def clear_cache(self):
+    def clear_cache(self) -> None:
         with self._lock:
             self._generation += 1
             self._cache.clear()
@@ -429,7 +425,7 @@ class AirframesLookup:
             self._cooldown_reason = ""
             self._condition.notify_all()
 
-    def lookup_icao(self, icao):
+    def lookup_icao(self, icao: object) -> Record:
         """Return an exact, allow-listed airframe record or an explicit status."""
         if not isinstance(icao, str) or not _ICAO_RE.fullmatch(icao.strip().upper()):
             return self._error("invalid_icao", "Select an aircraft with a six-digit ICAO address.")
@@ -444,12 +440,12 @@ class AirframesLookup:
                 cached = self._cache.get(requested)
                 if cached and now - cached[0] < AIRFRAME_CACHE_SECONDS:
                     self._cache.move_to_end(requested)
-                    return json.loads(json.dumps(cached[1]))
+                    return deepcopy(cached[1])
                 if cached:
                     self._cache.pop(requested, None)
                 failure = self._failures.get(requested)
                 if failure and now < failure[0]:
-                    return json.loads(json.dumps(failure[1]))
+                    return deepcopy(failure[1])
                 if failure:
                     self._failures.pop(requested, None)
                 if now < self._cooldown_until:
@@ -460,15 +456,9 @@ class AirframesLookup:
                 self._in_flight[requested] = generation
                 break
 
-        headers = {
-            "Accept": "application/json",
-            "User-Agent": USER_AGENT,
-        }
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
         request = Request(
             f"{API_ROOT}/airframes/icao/{quote(requested, safe='')}",
-            headers=headers,
+            headers=self._request_headers(api_key),
             method="GET",
         )
         cooldown = 0
@@ -479,18 +469,9 @@ class AirframesLookup:
                 elif response.headers.get_content_type().casefold() != "application/json":
                     result = self._error("invalid_response", "Airframes returned an unexpected response.")
                 else:
-                    content_length = response.headers.get("Content-Length")
-                    if (content_length is not None
-                            and (not content_length.isdigit() or int(content_length) > RESPONSE_LIMIT)):
-                        result = self._error("invalid_response", "Airframes returned an oversized response.")
-                    else:
-                        body = response.read(RESPONSE_LIMIT + 1)
-                        if len(body) > RESPONSE_LIMIT:
-                            result = self._error("invalid_response", "Airframes returned an oversized response.")
-                        else:
-                            data = json.loads(body.decode("utf-8"))
-                            result = _clean_airframe(data, requested)
+                    result = _clean_airframe(read_provider_json(response, RESPONSE_LIMIT), requested)
         except HTTPError as error:
+            error.close()
             if error.code == 404:
                 result = {"state": "not_found", "airframe": None,
                           "message": "Airframes has no record for this aircraft."}
@@ -515,7 +496,7 @@ class AirframesLookup:
         except (URLError, TimeoutError, OSError):
             result = self._error("unavailable", "Airframes could not be reached. Try again later.")
             cooldown = TRANSIENT_COOLDOWN_SECONDS
-        except (UnicodeError, json.JSONDecodeError, ValueError, TypeError):
+        except (HTTPException, ValueError, TypeError, OverflowError, RecursionError):
             result = self._error("invalid_response", "Airframes returned an unreadable aircraft record.")
 
         with self._lock:
@@ -535,33 +516,27 @@ class AirframesLookup:
                 self._cooldown_reason = result.get("error_code", "unavailable")
             elif result.get("error_code") not in {"redirect_refused"}:
                 self._failures[requested] = (now + FAILURE_CACHE_SECONDS, result)
-        return json.loads(json.dumps(result))
+                while len(self._failures) > AIRFRAME_CACHE_LIMIT:
+                    self._failures.popitem(last=False)
+        return deepcopy(result)
 
     @staticmethod
-    def _retry_after(headers):
+    def _retry_after(headers: Headers | None) -> int:
         """Parse Retry-After and clamp it so server values cannot stall the UI indefinitely."""
-        retry = headers.get("Retry-After", "") if headers else ""
-        if retry.isdigit():
-            seconds = min(RATE_LIMIT_MAX_SECONDS, int(retry[:10]))
-        else:
-            try:
-                target = parsedate_to_datetime(retry)
-                if target.tzinfo is None:
-                    target = target.replace(tzinfo=timezone.utc)
-                seconds = max(0, int((target - datetime.now(timezone.utc)).total_seconds()))
-            except (TypeError, ValueError, OverflowError):
-                seconds = RATE_LIMIT_FALLBACK_SECONDS
+        seconds = _retry_after(headers.get("Retry-After")) if headers else None
+        if seconds is None:
+            return RATE_LIMIT_FALLBACK_SECONDS
         return max(1, min(RATE_LIMIT_MAX_SECONDS, seconds))
 
-    def _cooldown_result(self, now):
+    def _cooldown_result(self, now: float) -> Record:
         remaining = max(1, math.ceil(self._cooldown_until - now))
         result = self._error("cooldown", "Airframes lookups are paused briefly after a service response.", remaining)
         result["cooldown_reason"] = self._cooldown_reason
         return result
 
     @staticmethod
-    def _error(code, message, retry_after=None):
-        result = {"state": "error", "airframe": None, "error_code": code, "message": message}
+    def _error(code: str, message: str, retry_after: int | None = None) -> Record:
+        result: Record = {"state": "error", "airframe": None, "error_code": code, "message": message}
         if retry_after is not None:
             result["retry_after"] = retry_after
         return result

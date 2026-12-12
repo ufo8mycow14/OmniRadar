@@ -2,7 +2,7 @@
 from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from email.message import Message
-from http.client import HTTPException, HTTPMessage
+from http.client import HTTPException, HTTPMessage, HTTPResponse, IncompleteRead
 from pathlib import Path
 from typing import Any, IO, TypeGuard
 
@@ -69,6 +69,35 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str,
                          headers: HTTPMessage, newurl: str) -> None:
         return None
+
+
+def read_limited(response: HTTPResponse, limit: int) -> bytes:
+    length = response.headers.get('Content-Length')
+    expected = None
+    if length is not None:
+        if not isinstance(length, str) or not length.isascii() or not length.isdigit():
+            raise ValueError('Invalid content length.')
+        digits = length.lstrip('0') or '0'
+        if len(digits) > len(str(limit)) or int(digits) > limit:
+            raise ValueError('Response exceeds size limit.')
+        expected = int(digits)
+    content = response.read(limit + 1)
+    if expected is not None and len(content) < expected:
+        raise IncompleteRead(content, expected - len(content))
+    if len(content) > limit or (expected is not None and len(content) > expected):
+        raise ValueError('Response exceeds size limit.')
+    return content
+
+
+def _json_number(raw: str) -> float:
+    number = float(raw)
+    if not math.isfinite(number):
+        raise ValueError('Invalid JSON number.')
+    return number
+
+
+def read_provider_json(response: HTTPResponse, limit: int) -> object:
+    return json.loads(read_limited(response, limit).decode('utf-8'), parse_float=_json_number, parse_constant=_json_number)
 
 
 class ApiDataProviders:
@@ -251,17 +280,15 @@ class ApiDataProviders:
                 status = getattr(response, 'status', 200)
                 if status < 200 or status >= 300:
                     raise ProviderError('The provider returned an unexpected response.', status=status)
-                data = response.read(self.MAX_RESPONSE_BYTES + 1)
-                if len(data) > self.MAX_RESPONSE_BYTES:
-                    raise ProviderError('The provider response exceeded the size limit.')
                 try:
-                    payload = json.loads(data.decode('utf-8'))
+                    payload = read_provider_json(response, self.MAX_RESPONSE_BYTES)
                 except (UnicodeError, ValueError, RecursionError):
                     raise ProviderError('The provider returned invalid JSON.') from None
                 if not isinstance(payload, dict):
                     raise ProviderError('The provider returned an unexpected response.')
                 return payload, response.headers
         except urllib.error.HTTPError as error:
+            error.close()
             retry = _retry_after(error.headers.get('Retry-After')) if error.headers else None
             if error.code == 429 and retry is None and error.headers:
                 retry = _retry_after(error.headers.get('X-Rate-Limit-Retry-After-Seconds'))
@@ -543,17 +570,20 @@ def _integer_header(headers: Headers, name: str) -> int | None:
 
 
 def _retry_after(value: str | None) -> int | None:
-    if not value:
+    if not isinstance(value, str) or not value:
         return None
+    value = value.strip()
+    if value.isascii() and value.isdigit():
+        digits = value.lstrip('0') or '0'
+        if len(digits) > len(str(MAX_RETRY_SECONDS)):
+            return MAX_RETRY_SECONDS
+        return min(MAX_RETRY_SECONDS, int(digits))
     try:
-        return max(0, min(MAX_RETRY_SECONDS, int(value)))
+        parsed = dt.datetime.strptime(value, '%a, %d %b %Y %H:%M:%S GMT')
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        return max(0, min(MAX_RETRY_SECONDS, int((parsed - dt.datetime.now(dt.timezone.utc)).total_seconds())))
     except (TypeError, ValueError, OverflowError):
-        try:
-            parsed = dt.datetime.strptime(value, '%a, %d %b %Y %H:%M:%S GMT')
-            parsed = parsed.replace(tzinfo=dt.timezone.utc)
-            return max(0, min(MAX_RETRY_SECONDS, int((parsed - dt.datetime.now(dt.timezone.utc)).total_seconds())))
-        except (TypeError, ValueError, OverflowError):
-            return None
+        return None
 
 
 def _safe_http_message(status: int, headers: Headers | None) -> str:

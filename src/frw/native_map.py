@@ -21,6 +21,7 @@ from .spatial import Bounds, CollisionIndex
 from .aircraft_symbols import FIREFIGHTING_ROLES, aircraft_symbol, firefighting_role, symbol_radius
 from .native_symbols import draw_aircraft_symbol
 from .native_sea_radar import draw_ais_symbol, draw_scope
+from .native_weather import WeatherOverlay
 from .waypoints import Waypoint, WaypointCatalog, directional_waypoint
 from .display import (DISPLAY_DEFAULT, aircraft_hover_html, destination_point, is_emergency,
                       map_label_lines, north_offset_deg, radar_label_lines)
@@ -30,6 +31,7 @@ Coordinates = tuple[float, float]
 MapRow = dict[str, Any]
 TILE_SIZE = 256
 MAX_LATITUDE = 85.05112878
+SCALE_RESERVE = 142
 RADAR_PALETTE = [QColor(8 + shade // 4, 16 + shade // 3, 30 + shade * 2 // 5).rgb()
                  for shade in range(256)]
 SEA_PALETTE = [QColor(3 + shade // 6, 25 + shade * 2 // 5, 28 + shade // 3).rgb()
@@ -144,6 +146,7 @@ class _MapCanvas(QWidget):
         self.banner_top = 52
         self.radar_obstacles: list[Bounds] = []
         self.bottom_reserved = 0
+        self.scale_left = False
         self.display = dict(DISPLAY_DEFAULT)
         self.view_mode = 'atc'
         self._radar_tiles: OrderedDict[tuple[int, bool], QPixmap] = OrderedDict()
@@ -1042,21 +1045,26 @@ class _MapCanvas(QWidget):
         label = f'{distance_nm:g} NM'
         return width, label
 
+    def _scale_rect(self, width: float) -> QRectF:
+        attribution = getattr(self.parent(), 'attribution', None)
+        credit_height = attribution.height() if attribution is not None and attribution.parent() is self else 0
+        top = self.height() - self.bottom_reserved - credit_height - 37
+        span = max(90, width + 12)
+        return QRectF(10 if self.scale_left else self.width() - span - 10, top, span, 30)
+
     def _draw_scale(self, painter: QPainter) -> None:
         spec = self._scale_bar_spec()
         if spec is None:
             return
         width, label = spec
-        attribution = getattr(self.parent(), 'attribution', None)
-        credit_height = attribution.height() if attribution is not None and attribution.parent() is self else 0
-        y = self.height() - self.bottom_reserved - credit_height - 13
-        x = self.width() - width - 22
-        painter.fillRect(QRectF(x - 6, y - 24, max(90, width + 12), 30), QColor(255, 255, 255, 220))
+        box = self._scale_rect(width)
+        left, baseline = box.left() + 6, box.top() + 24
+        painter.fillRect(box, QColor(255, 255, 255, 220))
         painter.setPen(QPen(QColor('#203f4b'), 2))
-        painter.drawLine(QPointF(x, y), QPointF(x + width, y))
-        painter.drawLine(QPointF(x, y - 5), QPointF(x, y))
-        painter.drawLine(QPointF(x + width, y - 5), QPointF(x + width, y))
-        painter.drawText(QRectF(x, y - 23, width + 10, 18), label)
+        painter.drawLine(QPointF(left, baseline), QPointF(left + width, baseline))
+        painter.drawLine(QPointF(left, baseline - 5), QPointF(left, baseline))
+        painter.drawLine(QPointF(left + width, baseline - 5), QPointF(left + width, baseline))
+        painter.drawText(box.adjusted(6, 1, -4, -11), label)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -1310,7 +1318,7 @@ class NativeMap(QWidget):
                               (self.home_button, 'Centre on antenna (Home)'), (self.fit_button, 'Fit visible traffic (0)'),
                               (self.waypoint_button, 'Show or hide aviation waypoints'),
                               (self.paths_button, 'Show or hide airport flight paths'),
-                              (self.weather_button, 'Show or hide airport weather card'),
+                              (self.weather_button, 'Show or hide airport or received AIS weather'),
                               (self.list_button, 'Show or hide aircraft list'),
                               (self.ship_button, 'Show or hide ship list'),
                               (self.key_button, 'Open the aircraft and firefighting role key')):
@@ -1374,6 +1382,8 @@ class NativeMap(QWidget):
         self._overlays.append((widget, anchor))
         if anchor == 'weather-bottom-right':
             widget.installEventFilter(self)
+            if isinstance(widget, WeatherOverlay):
+                widget.content.installEventFilter(self)
         widget.show(); widget.raise_()
         self._position_overlays()
 
@@ -1499,21 +1509,29 @@ class NativeMap(QWidget):
         controls_y = 92 + (available - self._controls.height()) // 2
         self._controls.move(width - self._controls.width() - 10, controls_y)
         controls_bottom = controls_y + self._controls.height()
-        self.canvas.radar_obstacles = [(width - 114, 10, width - 42, 90),
-                                       (width - 135, usable_height - footer, width, usable_height)]
+        self.canvas.scale_left = False
+        self.canvas.radar_obstacles = [(width - 114, 10, width - 42, 90)]
         for widget in (self.view_switch, self.summary, self._controls, self.waypoint_info):
             if not widget.isHidden():
                 self.canvas.radar_obstacles.append(_obstacle(widget, 3))
         for widget, anchor in self._overlays:
-            if anchor == 'weather-bottom-right' and not widget.isHidden():
-                widget.adjustSize()
-                wy = max(4, usable_height - widget.height() - 10)
-                if wy < controls_bottom + 8:
-                    wx = max(10, width - self._controls.width() - widget.width() - 18)
-                else:
-                    wx = max(10, width - widget.width() - 12)
-                widget.move(wx, wy)
+            if anchor == 'weather-bottom-right' and isinstance(widget, WeatherOverlay) and not widget.isHidden():
+                bottom = usable_height - 10
+                if self.attribution.parent() is self.canvas:
+                    bottom -= self.attribution.height() + 6
+                top = self.view_switch.geometry().bottom() + 8
+                right = width - 12
+                if bottom - widget.content.sizeHint().height() < controls_bottom + 8:
+                    right = self._controls.x() - 8
+                if right - widget.preferred_width >= SCALE_RESERVE and not occupied_left:
+                    self.canvas.scale_left = True
+                elif right > width - SCALE_RESERVE:
+                    bottom -= 34
+                widget.fit_card(right - 10, bottom - top)
+                widget.move(right - widget.width(), bottom - widget.height())
                 self.canvas.radar_obstacles.append(_obstacle(widget, 4))
+        scale_start = 0 if self.canvas.scale_left else width - SCALE_RESERVE
+        self.canvas.radar_obstacles.append((scale_start, usable_height - footer, scale_start + SCALE_RESERVE, usable_height))
         if self.attribution.parent() is self.canvas:
             self.attribution.move(width - self.attribution.width() - 8,
                                   height - bottom_reserved - self.attribution.height() - 6)

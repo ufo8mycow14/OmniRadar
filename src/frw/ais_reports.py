@@ -23,6 +23,10 @@ _MAX_ASSEMBLIES = 256
 _MAX_VESSELS = 20_000
 _FRAGMENT_TTL = 30.0
 _VESSEL_TTL = 6 * 60 * 60
+_XNG_RANGES = {
+    'latitude': (-90, 90), 'longitude': (-180, 180), 'speed_over_ground_knots': (0, 102.2),
+    'course_over_ground_deg': (0, 359.9), 'draught_metres': (0, 25.5),
+}
 _AssemblyKey = tuple[str, Hashable | None, str, str, str, str, int]
 _Report = dict[str, Any]
 _SENTENCE = re.compile(
@@ -268,8 +272,10 @@ class AISReceiver:
         if not isinstance(sentences, list) or not 1 <= len(sentences) <= 9:
             return []
         stamp = received_at if received_at is not None else payload.get("rxuxtime")
-        if not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
+        if stamp is None:
             stamp = time.time()
+        if type(stamp) not in (int, float) or not 0 <= stamp < 253402300799:
+            return []
         expected = None
         if xng_body is not None:
             mmsi = xng_body.get('mmsi')
@@ -305,7 +311,7 @@ class AISReceiver:
                             continue
                         if isinstance(value, str) and len(value) <= 256:
                             safe_details[key] = value
-                        elif isinstance(value, bool) or isinstance(value, int):
+                        elif isinstance(value, int) and -(1 << 63) <= value < (1 << 64):
                             safe_details[key] = value
                         elif isinstance(value, float) and math.isfinite(value):
                             safe_details[key] = value
@@ -313,9 +319,9 @@ class AISReceiver:
                         row["xng_details"] = safe_details
                     for key, output_key in aliases.items():
                         value = details.get(key)
-                        if output_key in ("latitude", "longitude", "speed_over_ground_knots",
-                                          "course_over_ground_deg", "draught_metres"):
-                            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                        if output_key in _XNG_RANGES:
+                            minimum, maximum = _XNG_RANGES[output_key]
+                            if isinstance(value, (int, float)) and not isinstance(value, bool) and minimum <= value <= maximum:
                                 row[output_key] = float(value)
                         elif output_key == 'heading_deg':
                             if type(value) is int and 0 <= value < 360:

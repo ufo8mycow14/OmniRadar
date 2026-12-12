@@ -1,4 +1,4 @@
-# OmniRadar local API · 2.3.2
+# OmniRadar local API · 2.3.3
 
 The native UI calls `Controller.execute` directly. The optional headless server exposes the same operations on `127.0.0.1`. This is a local application interface, not a public tracking service. Use the port and bearer token for the running session only. Never put a token in a query string, diagnostic log or shared file. Do not forward the listener to another host. A token can control radios, reveal private data and shut down the process.
 
@@ -92,6 +92,14 @@ For `/api/api-data/refresh`, `{"kind":"positions"}` uses balanced routing. `{"ki
 Attempt caps use UTC days and months. If the station clock moves behind a recorded attempt period, that provider pauses until the clock catches up. A damaged usage or routing file pauses requests; changing preferences does not repair or clear the file. Preserve the original records when recovering the station. No local allowance check guarantees an external bill.
 
 ## Shipping contract
+
+`GET /api/marine` also returns `weather_card`. It is `null` until a recent, verified local AIS weather, tide or sensor report arrives. The latest qualifying summary replaces the previous one. It expires after 3,600 seconds of elapsed time, even if the station clock changes. Stopping or reconfiguring the sources clears it. Playback, practice, imported positions, GPS and own-vessel reports cannot populate the card.
+
+```json
+{"weather_card":{"title":"Marine weather","mmsi":"123456789","channel":"B","received_utc":"2026-01-01 12:00:00","summary":"Wind 18 kt · Waves 1.6 m","connected":true}}
+```
+
+`received_utc` is the receiver timestamp in UTC, not the measurement time. `connected` is the current state of that input. The card contains no raw sentence, receiver ID or coordinates. It is independent of the selected ship and bounded message history. Other fields in the same response can still contain private receiver data.
 
 Ship alert timestamps and quiet hours use the station clock. Cooldowns, the continuous-sighting window and the 20-event rolling minute measure elapsed time. Moving the clock does not grant another minute of events or prevent the previous minute expiring. Suppressed events are not replayed.
 

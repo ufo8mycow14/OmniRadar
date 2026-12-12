@@ -6,9 +6,12 @@ client-control messages.
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import timezone
 from email.utils import parsedate_to_datetime
+from http.client import HTTPException
+from itertools import islice
 import gzip
 import json
 import math
@@ -17,11 +20,12 @@ import re
 import ssl
 import sys
 import time
-from .planefinder_registration import check_existing_code
 from urllib.error import HTTPError
-from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
+from urllib.request import OpenerDirector, Request
 
 from . import __version__
+from .api_data_providers import Headers
+from .planefinder_registration import check_existing_code, registration_opener
 
 
 ENDPOINT = 'https://pfclient-upload.planefinder.net/ng-client/share.php'
@@ -61,7 +65,7 @@ class UploadResult:
     status_code: int
     accepted: bool
     sent_count: int
-    metadata: list[dict] | None = None
+    metadata: list[dict[str, str]] | None = None
     retry_after: float | None = None
 
 
@@ -75,29 +79,21 @@ class PlaneFinderTransportError(RuntimeError):
         self.retry_after = retry_after
 
 
-class _RejectRedirectHandler(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+def _default_opener() -> OpenerDirector:
+    return registration_opener(context=ssl.create_default_context())
 
 
-def _default_opener():
-    return build_opener(
-        HTTPSHandler(context=ssl.create_default_context()),
-        _RejectRedirectHandler(),
-    )
-
-
-def _finite_number(value, *, low=None, high=None):
+def _finite_number(value: object, *, low: float | None = None, high: float | None = None) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value):
+    if not -sys.float_info.max <= value <= sys.float_info.max:
         return None
     if low is not None and value < low or high is not None and value > high:
         return None
     return value
 
 
-def _wire_value(value, kind):
+def _wire_value(value: object, kind: str) -> str | float | bool | None:
     if kind == 'boolean':
         return value if type(value) is bool else None
     if kind == 'text':
@@ -124,15 +120,18 @@ def _wire_value(value, kind):
     return number
 
 
-def _row_fields(observation, now):
+def _row_fields(observation: Mapping[str, object], now: float) -> dict[str, str | float | bool]:
     ages = observation.get('field_ages')
-    result = {}
+    timestamp = _finite_number(observation.get('timestamp'))
+    if not isinstance(ages, dict) or timestamp is None:
+        return {}
+    elapsed = max(0.0, now - timestamp)
+    result: dict[str, str | float | bool] = {}
     for source, target, kind in _FIELDS:
-        if source not in observation or not isinstance(ages, dict) or source not in ages:
+        if source not in observation or source not in ages:
             continue
         age = _finite_number(ages[source], low=0)
-        timestamp = _finite_number(observation.get('timestamp'))
-        if age is None or timestamp is None or age + max(0.0, now - timestamp) > MAX_OBSERVATION_AGE:
+        if age is None or age + elapsed > MAX_OBSERVATION_AGE:
             continue
         value = _wire_value(observation[source], kind)
         if value is not None:
@@ -144,8 +143,7 @@ def _row_fields(observation, now):
         result['speed_type'] = 1  # PFC.SpeedType.GROUND_SPEED
     if 'vert_rate' in result:
         result['vert_rate_geometric'] = False
-    timestamp = _finite_number(observation.get('timestamp'))
-    if timestamp is not None and result:
+    if result:
         result['last_seen_time'] = int(timestamp)
         if 'lat' in result and 'lon' in result:
             position_age = max(float(ages['latitude']), float(ages['longitude']))
@@ -153,12 +151,12 @@ def _row_fields(observation, now):
     return result
 
 
-def _metadata_records(value, allowed_icao):
+def _metadata_records(value: object, allowed_icao: set[str]) -> list[dict[str, str]] | None:
     """Decode only the response fields the native client maps to aircraft."""
     if not isinstance(value, dict):
         return None
     records = []
-    for icao, values in list(value.items())[:MAX_ROWS]:
+    for icao, values in islice(value.items(), MAX_ROWS):
         if not isinstance(icao, str):
             continue
         icao = icao.upper()
@@ -186,21 +184,25 @@ def _metadata_records(value, allowed_icao):
     return records
 
 
-def _retry_after(headers, now=None):
+def _retry_after(headers: Headers | None, now: float | None = None) -> float | None:
     if headers is None:
         return None
     raw = headers.get('Retry-After')
-    if raw is None:
+    if not isinstance(raw, str):
         return None
-    if isinstance(raw, str) and raw.isascii() and raw.isdigit():
-        seconds = float(min(int(raw), int(MAX_RETRY_AFTER_SECONDS)))
+    raw = raw.strip()
+    if raw.isascii() and raw.isdigit():
+        digits = raw.lstrip('0') or '0'
+        if len(digits) > 19:
+            return MAX_RETRY_AFTER_SECONDS
+        seconds = float(int(digits))
     else:
         try:
             when = parsedate_to_datetime(raw)
             if when.tzinfo is None:
                 when = when.replace(tzinfo=timezone.utc)
             seconds = when.timestamp() - (time.time() if now is None else now)
-        except (TypeError, ValueError, OverflowError):
+        except (TypeError, ValueError, OverflowError, OSError):
             return None
     if not math.isfinite(seconds) or seconds < 0:
         return None
@@ -210,7 +212,8 @@ def _retry_after(headers, now=None):
 class PlaneFinderTransport:
     """Send bounded batches of current local observations over verified HTTPS."""
 
-    def __init__(self, share_code, *, opener=None, clock=time.time):
+    def __init__(self, share_code: str, *, opener: OpenerDirector | None = None,
+                 clock: Callable[[], float] = time.time) -> None:
         if not isinstance(share_code, str) or not share_code.strip():
             raise ValueError('A receiver share code is required.')
         self._share_code = share_code.strip()
@@ -218,10 +221,11 @@ class PlaneFinderTransport:
         self._clock = clock
         self._started_at = int(clock())
 
-    def confirm_station(self, location):
+    def confirm_station(self, location: tuple[float, float]) -> bool:
         return check_existing_code(self._share_code, *location, opener=self._opener)
 
-    def submit_observations(self, observations, *, receiver_location, receiver_format):
+    def submit_observations(self, observations: list[dict[str, object]], *,
+                            receiver_location: tuple[float, float], receiver_format: str) -> UploadResult:
         if not isinstance(observations, list):
             raise ValueError('Observations must be a list.')
         if (not isinstance(receiver_location, (tuple, list)) or len(receiver_location) < 2):
@@ -290,16 +294,9 @@ class PlaneFinderTransport:
             status = error.code
             headers = error.headers
             error.close()
-            if status == 429:
-                return UploadResult(status, False, 0, retry_after=_retry_after(headers, now))
-            if 300 <= status < 500:
-                return UploadResult(status, False, 0, retry_after=_retry_after(headers, now))
-            raise PlaneFinderTransportError(
-                'Plane Finder upload returned an unsuccessful HTTP status.',
-                status_code=status, retry_after=_retry_after(headers, now),
-            ) from None
-        if status == 429:
-            return UploadResult(status, False, 0, retry_after=_retry_after(headers, now))
+            payload = b''
+        except HTTPException:
+            raise PlaneFinderTransportError('Plane Finder upload response was interrupted.') from None
         if 300 <= status < 500:
             return UploadResult(status, False, 0, retry_after=_retry_after(headers, now))
         if not 200 <= status < 300:
@@ -309,6 +306,9 @@ class PlaneFinderTransport:
             )
         if len(payload) > MAX_RESPONSE_BYTES:
             raise PlaneFinderTransportError('Plane Finder upload response exceeded the size limit.', status_code=status)
+        length = headers.get('Content-Length') if headers else None
+        if length is not None and length.strip() != str(len(payload)):
+            raise PlaneFinderTransportError('Plane Finder upload response was incomplete.')
         try:
             decoded = json.loads(payload.decode('utf-8'))
         except (UnicodeError, ValueError, RecursionError):

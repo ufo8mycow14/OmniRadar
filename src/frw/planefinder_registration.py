@@ -5,10 +5,12 @@ import math
 import json
 import re
 from http.client import HTTPException
+from ssl import SSLContext
 from urllib.parse import quote, urlencode
-from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
-from urllib.error import HTTPError, URLError
+from urllib.request import HTTPSHandler, OpenerDirector, Request, build_opener
+from urllib.error import HTTPError
 
+from .api_data_providers import _NoRedirectHandler
 from .config import ConfigError
 
 
@@ -22,22 +24,17 @@ MAX_RESPONSE_BYTES = 64 * 1024
 class RegistrationError(Exception):
     """A safe, user-facing outcome from the remote registration request."""
 
-    def __init__(self, message, *, uncertain=False):
+    def __init__(self, message: str, *, uncertain: bool = False) -> None:
         super().__init__(message)
         self.uncertain = uncertain
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
-        return None
-
-
-def registration_opener(*, context=None):
+def registration_opener(*, context: SSLContext | None = None) -> OpenerDirector:
     """Create the production HTTPS client, with redirect following disabled."""
-    return build_opener(HTTPSHandler(context=context), _NoRedirect())
+    return build_opener(HTTPSHandler(context=context), _NoRedirectHandler())
 
 
-def create_share_code(email, latitude, longitude, *, opener=None):
+def create_share_code(email: str, latitude: object, longitude: object, *, opener: OpenerDirector | None = None) -> str:
     """Submit the vendor client's receiver form over verified HTTPS."""
     if not isinstance(email, str) or len(email.strip()) > 254 or not email.strip().isascii() or not re.fullmatch(
             r"[^\s@]+@[^\s@]+\.[^\s@]+", email.strip()):
@@ -45,7 +42,7 @@ def create_share_code(email, latitude, longitude, *, opener=None):
     return _receiver_request({'r': 'register', 'email': email.strip()}, latitude, longitude, opener)
 
 
-def check_existing_code(code, latitude, longitude, *, opener=None):
+def check_existing_code(code: str, latitude: object, longitude: object, *, opener: OpenerDirector | None = None) -> bool:
     """Confirm the existing station identity without registering or replacing it."""
     try:
         returned = _receiver_request({'r': 'check', 'sharecode': code}, latitude, longitude, opener)
@@ -54,7 +51,7 @@ def check_existing_code(code, latitude, longitude, *, opener=None):
     return returned == code
 
 
-def _receiver_request(fields, latitude, longitude, opener):
+def _receiver_request(fields: dict[str, str], latitude: object, longitude: object, opener: OpenerDirector | None) -> str:
     latitude = _coordinate(latitude, lower=-90, upper=90, name='latitude')
     longitude = _coordinate(longitude, lower=-180, upper=180, name='longitude')
     payload = urlencode({
@@ -72,6 +69,10 @@ def _receiver_request(fields, latitude, longitude, opener):
         with opener.open(request, timeout=REGISTRATION_TIMEOUT) as response:
             status = response.status
             body = response.read(MAX_RESPONSE_BYTES + 1)
+            headers = getattr(response, 'headers', None)
+            length = headers.get('Content-Length') if headers else None
+            if length is not None and length.strip() != str(len(body)):
+                raise RegistrationError('Plane Finder returned an incomplete registration response.', uncertain=True)
     except HTTPError as error:
         try:
             body = error.read(MAX_RESPONSE_BYTES + 1)
@@ -80,7 +81,7 @@ def _receiver_request(fields, latitude, longitude, opener):
         finally:
             error.close()
         status = error.code
-    except (TimeoutError, OSError, URLError, HTTPException) as error:
+    except (OSError, HTTPException) as error:
         raise RegistrationError(
             'Plane Finder’s reply could not be confirmed. Check the receiver dashboard before trying again.',
             uncertain=True,
@@ -117,8 +118,8 @@ def _receiver_request(fields, latitude, longitude, opener):
         raise RegistrationError('Plane Finder returned a receiver code in an unsupported format.', uncertain=True) from None
 
 
-def _coordinate(value, *, lower, upper, name):
-    if isinstance(value, bool):
+def _coordinate(value: object, *, lower: float, upper: float, name: str) -> float:
+    if not isinstance(value, (int, float, str)) or isinstance(value, bool):
         raise ConfigError(f'Enter a valid receiver {name}.')
     try:
         number = float(value)
@@ -129,7 +130,7 @@ def _coordinate(value, *, lower, upper, name):
     return number
 
 
-def registration_draft(latitude, longitude) -> str:
+def registration_draft(latitude: object, longitude: object) -> str:
     """Return a mailto URI for the user to review and send themselves.
 
     Plane Finder's documented third-party onboarding route is an email to its

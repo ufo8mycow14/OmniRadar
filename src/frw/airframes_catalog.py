@@ -1,13 +1,18 @@
 """Allowlisted read-only queries for the documented Airframes v1 API."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from http.client import HTTPException
+from typing import Any, TypedDict
 import json
 import math
 import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import OpenerDirector, Request, build_opener
+
+from .api_data_providers import _NoRedirectHandler, _retry_after, read_provider_json
 
 
 API_ROOT = "https://api.airframes.io"
@@ -21,9 +26,23 @@ _NUMERIC = re.compile(r"^-?(?:\d+(?:\.\d*)?|\.\d+)$")
 _INTEGER = re.compile(r"^\d+$")
 
 
-def _param(name, label, kind="text", *, required=False, help_text="", choices=None,
-           default=None, minimum=None, maximum=None, pattern=None):
-    item = {"name": name, "label": label, "type": kind, "required": required}
+Record = dict[str, Any]
+
+
+class RequestSpec(TypedDict):
+    key: str
+    title: str
+    method: str
+    url: str
+    params: dict[str, str]
+    body: dict[str, str] | None
+    note: str
+
+
+def _param(name: str, label: str, kind: str = "text", *, required: bool = False, help_text: str = "",
+           choices: Sequence[str] | None = None, default: str | int | None = None,
+           minimum: float | None = None, maximum: float | None = None, pattern: str | None = None) -> Record:
+    item: Record = {"name": name, "label": label, "type": kind, "required": required}
     if help_text:
         item["help"] = help_text
     if choices:
@@ -39,8 +58,9 @@ def _param(name, label, kind="text", *, required=False, help_text="", choices=No
     return item
 
 
-def _operation(key, category, title, summary, path, params=(), *, method="GET",
-               body_kind=None, note=""):
+def _operation(key: str, category: str, title: str, summary: str, path: str,
+               params: Sequence[Record] = (), *, method: str = "GET",
+               body_kind: str | None = None, note: str = "") -> Record:
     return {
         "key": key, "category": category, "title": title, "summary": summary,
         "method": method, "path": path, "parameters": list(params),
@@ -48,16 +68,24 @@ def _operation(key, category, title, summary, path, params=(), *, method="GET",
     }
 
 
-_ID = lambda name="id", label="Numeric ID": _param(
-    name, label, "integer", required=True, minimum=1, maximum=2_147_483_647)
-_LIMIT = lambda default=100, maximum=100: _param(
-    "limit", "Maximum rows", "integer", minimum=1, maximum=maximum, default=default)
+def _ID(name: str = "id", label: str = "Numeric ID") -> Record:
+    return _param(name, label, "integer", required=True, minimum=1, maximum=2_147_483_647)
+
+
+def _LIMIT(default: int = 100, maximum: int = 100) -> Record:
+    return _param("limit", "Maximum rows", "integer", minimum=1, maximum=maximum, default=default)
+
+
+def _ICAO_AIRCRAFT(name: str = "icao") -> Record:
+    return _param(name, "Aircraft ICAO address", required=True, pattern=r"(?i)[0-9a-f]{6}",
+                  help_text="Six hexadecimal characters.")
+
+
+def _AIRPORT(name: str = "icao", label: str = "Airport ICAO") -> Record:
+    return _param(name, label, required=True, pattern=r"(?i)[A-Z0-9]{3,4}")
+
+
 _PAGE = _param("page", "Page number", "integer", minimum=1, maximum=500, default=1)
-_ICAO_AIRCRAFT = lambda name="icao": _param(
-    name, "Aircraft ICAO address", required=True, pattern=r"(?i)[0-9a-f]{6}",
-    help_text="Six hexadecimal characters.")
-_AIRPORT = lambda name="icao", label="Airport ICAO": _param(
-    name, label, required=True, pattern=r"(?i)[A-Z0-9]{3,4}")
 _COORD_BOUNDS = (
     _param("xmin", "Western longitude", "number", required=True, minimum=-180, maximum=180),
     _param("ymin", "Southern latitude", "number", required=True, minimum=-90, maximum=90),
@@ -287,7 +315,7 @@ class AirframesCatalogError(ValueError):
     """An invalid or unsafe Airframes catalog request."""
 
 
-def catalog():
+def catalog() -> Record:
     """Return the UI-safe static operation catalogue; no request is made here."""
     return {
         "source": SOURCE_URL,
@@ -299,12 +327,11 @@ def catalog():
         "read_only": True,
         "response_limit_bytes": MAX_RESPONSE_BYTES,
         "rate_limit_note": "Airframes enforces API plan quotas and per-endpoint limits. Check HTTP 429 Retry-After before trying again.",
-        "operations": [dict(item, parameters=[dict(param) for param in item["parameters"]])
-                       for item in OPERATIONS],
+        "operations": deepcopy(list(OPERATIONS)),
     }
 
 
-def _text(value, spec):
+def _text(value: object, spec: Record) -> str:
     if not isinstance(value, str):
         value = str(value)
     value = value.strip()
@@ -335,7 +362,9 @@ def _text(value, spec):
     return value
 
 
-def _value(value, spec):
+def _value(value: object, spec: Record) -> str:
+    if not isinstance(value, (str, int, float)):
+        raise AirframesCatalogError(f"Check {spec['label']}.")
     kind = spec["type"]
     if kind in ("text", "textarea"):
         return _text(value, spec)
@@ -364,7 +393,7 @@ def _value(value, spec):
     raise AirframesCatalogError("This catalogue parameter has an unsupported type.")
 
 
-def make_request(operation, params):
+def make_request(operation: object, params: object) -> RequestSpec:
     """Validate and build an allowlisted API request from UI values."""
     if not isinstance(operation, str) or operation not in BY_KEY:
         raise AirframesCatalogError("Choose a documented Airframes data query.")
@@ -374,7 +403,7 @@ def make_request(operation, params):
     allowed = {param["name"]: param for param in spec["parameters"]}
     if set(params) - set(allowed):
         raise AirframesCatalogError("This Airframes query contains an unsupported parameter.")
-    values = {}
+    values: dict[str, str] = {}
     for name, parameter in allowed.items():
         raw = params.get(name)
         if raw is None or raw == "":
@@ -386,9 +415,9 @@ def make_request(operation, params):
         values[name] = _value(raw, parameter)
     for name in ("xmin", "ymin", "xmax", "ymax"):
         if name in values:
-            values[name] = float(values[name])
+            values[name] = str(float(values[name]))
     if all(name in values for name in ("xmin", "ymin", "xmax", "ymax")):
-        if values["xmin"] >= values["xmax"] or values["ymin"] >= values["ymax"]:
+        if float(values["xmin"]) >= float(values["xmax"]) or float(values["ymin"]) >= float(values["ymax"]):
             raise AirframesCatalogError("The eastern and northern bounds must be greater than the western and southern bounds.")
     if operation == "flight.live":
         coordinates = ("lat", "lon", "radiusNm")
@@ -420,30 +449,16 @@ def make_request(operation, params):
             "url": url, "params": query, "body": body or None, "note": spec["note"]}
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
-        return None
-
-
-def _read_limited(response):
-    length = response.headers.get("Content-Length")
-    if length and (not length.isdigit() or int(length) > MAX_RESPONSE_BYTES):
-        raise AirframesCatalogError("Airframes returned a response larger than this viewer allows.")
-    payload = response.read(MAX_RESPONSE_BYTES + 1)
-    if len(payload) > MAX_RESPONSE_BYTES:
-        raise AirframesCatalogError("Airframes returned a response larger than this viewer allows.")
-    return payload
-
-
 class AirframesCatalogClient:
     """Query declared read endpoints anonymously or with an optional bearer key."""
 
-    def __init__(self, *, opener=None, timeout=DEFAULT_TIMEOUT):
+    def __init__(self, *, opener: OpenerDirector | None = None, timeout: float = DEFAULT_TIMEOUT) -> None:
         self._opener = opener
         self._timeout = max(1, min(MAX_TIMEOUT, float(timeout)))
 
-    def query(self, operation, params, api_key=""):
-        if not isinstance(api_key, str) or (api_key.strip() and not 16 <= len(api_key.strip()) <= 4096):
+    def query(self, operation: object, params: object, api_key: str = "") -> Record:
+        if (not isinstance(api_key, str) or (api_key.strip() and not 16 <= len(api_key.strip()) <= 4096)
+                or any(not 33 <= ord(char) <= 126 for char in api_key.strip())):
             return {"state": "error", "error_code": "invalid_api_key",
                     "message": "Enter a valid Airframes API key or leave it blank for public access."}
         try:
@@ -462,7 +477,7 @@ class AirframesCatalogClient:
             headers["Content-Type"] = "application/json"
         request = Request(request_spec["url"], data=request_body, headers=headers,
                           method=request_spec["method"])
-        opener = self._opener or build_opener(_NoRedirect())
+        opener = self._opener or build_opener(_NoRedirectHandler())
         try:
             with opener.open(request, timeout=self._timeout) as response:
                 if response.geturl() != request.full_url:
@@ -471,8 +486,9 @@ class AirframesCatalogClient:
                 if response.headers.get_content_type().casefold() != "application/json":
                     return {"state": "error", "error_code": "invalid_response",
                             "message": "Airframes returned an unexpected response format."}
-                payload = json.loads(_read_limited(response).decode("utf-8"))
+                payload = read_provider_json(response, MAX_RESPONSE_BYTES)
         except HTTPError as error:
+            error.close()
             if error.code == 401:
                 return {"state": "error", "error_code": "api_key_required" if not api_key.strip() else "unauthorized",
                         "message": "Airframes requires an API key for this query." if not api_key.strip()
@@ -484,9 +500,8 @@ class AirframesCatalogClient:
                 return {"state": "error", "error_code": "not_found",
                         "message": "Airframes did not find a record for this query."}
             if error.code == 429:
-                retry = error.headers.get("Retry-After", "") if error.headers else ""
-                retry_after = (min(3600, max(1, int(retry[:10])))
-                               if retry.isdigit() else None)
+                retry = _retry_after(error.headers.get("Retry-After")) if error.headers else None
+                retry_after = min(3600, max(1, retry)) if retry is not None else None
                 retry_text = f" Try again after {retry_after} seconds." if retry_after else " Check the provider's rate limit before retrying."
                 result: dict[str, str | int] = {"state": "error", "error_code": "rate_limited",
                           "message": "Airframes rate limit reached." + retry_text}
@@ -498,7 +513,7 @@ class AirframesCatalogClient:
         except (URLError, TimeoutError, OSError):
             return {"state": "error", "error_code": "unavailable",
                     "message": "Airframes could not be reached. Check the connection and retry."}
-        except (UnicodeError, json.JSONDecodeError, AirframesCatalogError, ValueError, TypeError):
+        except (HTTPException, ValueError, TypeError, RecursionError, OverflowError):
             return {"state": "error", "error_code": "invalid_response",
                     "message": "Airframes returned an unreadable response."}
         return {"state": "ready", "operation": request_spec["key"],

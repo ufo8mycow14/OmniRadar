@@ -274,6 +274,48 @@ class NativeFeatureTests(unittest.TestCase):
         self.wait(lambda: not self.window.feature_model.pending and card.isHidden())
         self.assertFalse(panel.weather_button.isChecked())
 
+    def test_sea_wx_uses_received_reports_without_opening_airport_weather_or_a_dock(self):
+        window = self.window
+        panel = window.map
+        with patch.object(window, '_refresh_marine'), patch.object(window.weather_card, '_fetch_metar') as fetch:
+            window.traffic.setCurrentIndex(window.traffic.findData('sea'))
+            window.ships_dock.hide()
+            self.app.processEvents()
+            size = panel.canvas.size()
+            panel.weather_button.click()
+            card = window.marine_weather_card
+            self.wait(lambda: not window.feature_model.pending and card.isVisible())
+            self.assertIn('AIS', card.summary.text())
+            self.assertTrue(window.weather_card.isHidden())
+            window._render_marine({'weather_card': dict(title='Marine weather', mmsi='123456789', channel='B',
+                received_utc='2026-01-01 01:02:03', connected=True, summary='Wind 12 kt · Waves 0.8 m')})
+            self.app.processEvents()
+            self.assertEqual(card.summary.text(), 'Wind 12 kt · Waves 0.8 m')
+            self.assertIn('123456789', card.source.text())
+            self.assertIn('01:02:03 UTC', card.received.text())
+            self.assertTrue(window.messages_dock.isHidden())
+            self.assertEqual(size, panel.canvas.size())
+            self.assertFalse(card.geometry().intersects(panel._controls.geometry()))
+            self.assertLessEqual(abs(card.geometry().bottom() - panel.canvas.height()), 14)
+            panel.map_button.click()
+            self.assertTrue(card.isVisible())
+            self.assertTrue(window.weather_card.isHidden())
+            window._render_marine({'error':'Shipping unavailable.'})
+            self.assertEqual(card.summary.text(), 'Shipping unavailable.')
+            self.assertFalse(card.source.text())
+            self.assertFalse(card.received.text())
+            fetch.assert_not_called()
+            window.traffic.setCurrentIndex(window.traffic.findData('both'))
+            panel.radar_button.click()
+            self.assertTrue(card.isHidden())
+            self.assertTrue(window.weather_card.isVisible())
+            panel.marine_button.click()
+            self.assertTrue(card.isVisible())
+            self.assertTrue(window.weather_card.isHidden())
+            card.close_button.click()
+            self.wait(lambda: not window.feature_model.pending and card.isHidden())
+            self.assertFalse(panel.weather_button.isChecked())
+
     def test_display_controls_persist_independently(self):
         prefs=self.window.feature_preferences
         prefs.display_labels.setCurrentIndex(prefs.display_labels.findData('custom'))
