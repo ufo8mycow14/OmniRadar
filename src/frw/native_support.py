@@ -37,12 +37,22 @@ class HelpDialog(QDialog):
         self.current_topic: dict[str, Any] | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 18)
-        layout.addWidget(heading('How can we help?'))
-        layout.addWidget(label('Offline guides, clear examples and practical answers for your receiver.'))
+        layout.addWidget(heading('Setup and technical support'))
+        shortcuts = QHBoxLayout()
+        self.back = button('Back', self.go_back)
+        self.back.setToolTip('Return to the previous guide and search (Alt+Left)')
+        self.back.setEnabled(False)
+        self.history: list[tuple[str, int, str, int]] = []
+        shortcuts.addWidget(self.back)
+        shortcuts.addWidget(button('Setup', lambda: self.open_topic('setup')))
+        shortcuts.addWidget(button('Air + sea', lambda: self.open_topic('mixed')))
+        shortcuts.addWidget(button('Troubleshoot', lambda: self.open_topic('troubleshoot')))
+        shortcuts.addWidget(button('Get support', lambda: self.open_topic('support-request')))
+        layout.addLayout(shortcuts)
         search_row = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setAccessibleName('Search all help topics')
-        self.search.setPlaceholderText('Search the entire guide — try gain, email, storage or MLAT')
+        self.search.setPlaceholderText('Search offline — try RTL-SDR, Plane Finder, no ships or COM port')
         self.search.setClearButtonEnabled(True)
         self.search.setMaxLength(200)
         search_row.addWidget(self.search, 1)
@@ -58,6 +68,8 @@ class HelpDialog(QDialog):
         self.results.setAccessibleName('Help search results')
         self.results.setMinimumWidth(210)
         self.results.setWordWrap(True)
+        self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.results.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.results.setStyleSheet('QListWidget::item { padding: 10px 8px; }')
         self.article = QTextBrowser()
         self.article.setAccessibleName('Help article')
@@ -71,7 +83,7 @@ class HelpDialog(QDialog):
         self.article.setStyleSheet('QTextBrowser { background:#101b27; border:1px solid #30485d; padding:16px; }')
         split.addWidget(self.results)
         split.addWidget(self.article)
-        split.setSizes([280, 700])
+        split.setSizes([325, 655])
         layout.addWidget(split, 1)
         controls = QHBoxLayout()
         controls.addWidget(button('Practice with dummy data', self.practice))
@@ -82,7 +94,7 @@ class HelpDialog(QDialog):
         controls.addWidget(button('A+', lambda: self.article.zoomIn(1)))
         controls.addWidget(button('Close', self.close))
         layout.addLayout(controls)
-        self.message = label('F1 opens help · Ctrl+K searches · Tab moves between controls')
+        self.message = label('Offline help · Ctrl+K searches · Alt+Left goes back · Tab moves between controls')
         layout.addWidget(self.message)
         self.search.textChanged.connect(self.refresh)
         self.category.currentIndexChanged.connect(self.refresh)
@@ -90,6 +102,7 @@ class HelpDialog(QDialog):
         self.article.anchorClicked.connect(lambda url: self.open_topic(url.path()) if url.scheme() == 'help' else None)
         shortcut = QShortcut(QKeySequence('Ctrl+K'), self)
         shortcut.activated.connect(self.focus_search)
+        QShortcut(QKeySequence('Alt+Left'), self).activated.connect(self.go_back)
         self.refresh()
 
     def focus_search(self) -> None:
@@ -97,22 +110,18 @@ class HelpDialog(QDialog):
         self.search.selectAll()
 
     def refresh(self, *_: object) -> None:
-        selected_id = self.current_topic['id'] if self.current_topic else None
         found = search_topics(self.search.text(), self.category.currentText())
         self.results.blockSignals(True)
         self.results.clear()
-        selected_row = 0
-        for n, topic in enumerate(found):
+        for topic in found:
             item = QListWidgetItem(topic['title'])
             item.setData(Qt.ItemDataRole.UserRole, topic)
             item.setToolTip(topic['summary'])
             self.results.addItem(item)
-            if topic['id'] == selected_id:
-                selected_row = n
         self.results.blockSignals(False)
         self.result_count.setText(f'{len(found)} of {len(topics())} guides · Search includes steps, fields and examples')
         if found:
-            self.results.setCurrentRow(selected_row)
+            self.results.setCurrentRow(0)
         else:
             self.current_topic = None
             self.article.setHtml('<h1>No matching guides</h1><p>Try fewer words or choose All topics. Examples: USB, callsign, sound, storage, email.</p>')
@@ -125,8 +134,25 @@ class HelpDialog(QDialog):
                 self.article.setHtml(article_html(topic))
 
     def open_topic(self, topic_id: str) -> None:
+        if self.current_topic and self.current_topic['id'] != topic_id:
+            self.history.append((self.search.text(), self.category.currentIndex(),
+                                 self.current_topic['id'], self.article.verticalScrollBar().value()))
+            self.history = self.history[-50:]
+            self.back.setEnabled(True)
         self.search.clear()
         self.category.setCurrentIndex(0)
+        self.select_topic(topic_id)
+
+    def go_back(self) -> None:
+        if self.history:
+            query, category, topic_id, position = self.history.pop()
+            self.category.setCurrentIndex(category)
+            self.search.setText(query)
+            self.select_topic(topic_id)
+            self.article.verticalScrollBar().setValue(position)
+            self.back.setEnabled(bool(self.history))
+
+    def select_topic(self, topic_id: str) -> None:
         for n in range(self.results.count()):
             if self.results.item(n).data(Qt.ItemDataRole.UserRole)['id'] == topic_id:
                 self.results.setCurrentRow(n)

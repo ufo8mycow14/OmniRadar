@@ -1,5 +1,7 @@
 # Build and run OmniRadar
 
+The desktop reads `src/frw/data/help.json` offline. Update the topics, keep existing topic IDs stable for saved links, and regenerate `docs/USER-GUIDE.md` with `frw.support.guide_markdown()` whenever the version or help content changes. Run `python -m unittest discover -s tests -p test_support.py` with the desktop dependencies installed. Public screenshots must come from synthetic fixtures, not a station profile.
+
 ## Source application
 
 Use 64-bit Python 3.12. Create a virtual environment in the checkout and install the pinned application/desktop requirements:

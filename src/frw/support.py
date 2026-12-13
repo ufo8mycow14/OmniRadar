@@ -78,8 +78,9 @@ def article_html(topic: Topic) -> str:
 def guide_markdown(selected: list[Topic] | None = None) -> str:
     chosen = selected or topics()
     lines = ['# OmniRadar user guide', '', f'Version {__version__} · {AUTHOR}', '',
-             'All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.', '']
+             'All example aircraft, vessels, coordinates and delivery addresses are dummy data. Practice never changes your live profile.', '']
     if selected is None:
+        lines += ['Open **Support → Search help** (F1) in OmniRadar. Press Ctrl+K to search offline, or Alt+Left to return from a related guide.', '']
         lines += [f'- [{t["title"]}](#{t["id"]})' for t in chosen] + ['']
     for topic in chosen:
         lines += [f'<a id="{topic["id"]}"></a>', f'## {topic["title"]}', '', topic['summary'], '']
@@ -95,6 +96,9 @@ def guide_markdown(selected: list[Topic] | None = None) -> str:
                 lines += ['| Setting | Example / value | Meaning |', '| --- | --- | --- |']
                 lines += ['| ' + ' | '.join(cell.replace('|', '\\|') for cell in row) + ' |' for row in section['fields']]
                 lines.append('')
+        if selected is None and topic.get('related'):
+            _, _, by_id = _load_help()
+            lines += ['Related: ' + ' · '.join(f'[{by_id[key]["title"]}](#{key})' for key in topic['related']), '']
     return '\n'.join(lines)
 
 

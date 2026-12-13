@@ -22,6 +22,15 @@ def release_fixture(version='0.8.0', payload=b'fictional installer'):
 
 
 class UpdateTests(unittest.TestCase):
+    def test_updates_use_the_renamed_project_only(self):
+        self.assertEqual(REPOSITORY, 'ufo8mycow14/OmniRadar')
+        self.assertIsNone(parse_release({'draft': False, 'prerelease': False, 'tag_name': 'v0.21.1'}, '2.6.0'))
+        release = release_fixture()
+        release['assets'][0]['browser_download_url'] = release['assets'][0]['browser_download_url'].replace(
+            REPOSITORY, 'another-owner/OmniRadar')
+        with self.assertRaisesRegex(ValueError, 'repository'):
+            parse_release(release, '0.0.0')
+
     def test_malformed_metadata_and_oversized_check_time(self):
         with self.assertRaisesRegex(ValueError, 'installer list'):
             parse_release({**release_fixture(), 'assets': None}, '0.7.0')

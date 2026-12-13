@@ -722,9 +722,11 @@ class OmniRadarWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.update_button)
         support_menu = self.menuBar().addMenu('&Support')
         for title, support_callback, shortcut in [
-            ('Software updates…', self.open_updates, ''),
-            ('Search help…', self.open_help, 'F1'),
+            ('Search help…', lambda: self.open_help(), 'F1'),
+            ('Setup guide…', lambda: self.open_help('setup'), ''),
+            ('Technical support…', lambda: self.open_help('troubleshoot'), ''),
             ('Practice with dummy data…', lambda: PracticeDialog(self).exec(), ''),
+            ('Software updates…', self.open_updates, ''),
             ('Logs and diagnostics', lambda: self.show_page('logs'), ''),
             ('Copy support report template', lambda: self.copy_support(support_summary()), ''),
             ('Copy GitHub project address', lambda: self.copy_support(PROJECT_URL), ''),
@@ -1142,8 +1144,10 @@ class OmniRadarWindow(QMainWindow):
         self.search_box.setFocus()
         self.search_box.selectAll()
 
-    def open_help(self) -> None:
+    def open_help(self, topic: str = '') -> None:
         dialog = HelpDialog(self)
+        if topic:
+            dialog.open_topic(topic)
         dialog.exec()
 
     def copy_support(self, text: str) -> None:

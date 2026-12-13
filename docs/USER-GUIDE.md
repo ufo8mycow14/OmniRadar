@@ -1,9 +1,20 @@
 # OmniRadar user guide
 
-Version 2.5.1 · Kieran O'Rourke
+Version 2.6.0 · Kieran O'Rourke
 
-All example aircraft, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
+All example aircraft, vessels, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
+Open **Support → Search help** (F1) in OmniRadar. Press Ctrl+K to search offline, or Alt+Left to return from a related guide.
+
+- [Setup guide: choose your first input](#setup)
+- [Air + sea on one map](#mixed)
+- [Connect an existing decoder or USB receiver](#decoder-setup)
+- [Data sharing: choose a service and direction](#provider-setup)
+- [Troubleshoot: find the first failing step](#troubleshoot)
+- [USB not found, tuner unavailable or COM port busy](#usb-faults)
+- [No ships or marine weather](#ship-faults)
+- [Backup and recovery after an upgrade](#recovery)
+- [Get support without sharing private data](#support-request)
 - [Your first reception](#start)
 - [Share a receiver with Plane Finder](#planefinder)
 - [Explore receiver views and performance](#receiver-views)
@@ -46,6 +57,201 @@ All example aircraft, coordinates and delivery addresses are dummy data. Practic
 - [Aviation waypoints on the map](#waypoints)
 - [Airframes sharing, aircraft lookup and radio sources](#airframes-radio-sources)
 
+<a id="setup"></a>
+## Setup guide: choose your first input
+
+Start with one local source. Once reports arrive, add a second source or an optional service. You do not need a contributor account to see your own traffic.
+
+### Before you connect
+
+1. Check Support → About OmniRadar. This guide is for OmniRadar, not the older FlightRadar24 0.21.1 download. The complete Windows x64 package includes native components that are not in a source checkout. Linux x86-64 is experimental; there is no supported macOS or mobile installer.
+2. No receiver yet? Choose Practice with dummy data here. Change the sample filter, preview a match and reset it. Practice uses no live profile, network or alert delivery. It is not a live traffic simulator.
+3. For real reception, check that another program is not using the same device. Use its decoded output instead if you want to keep it running. Start with sharing and API requests off. Map tiles, lookups and update checks are separate network features.
+
+### Pick a path
+
+Aircraft from USB: follow Your first reception. You need a compatible RTL-SDR, the 1090 MHz decoder and a suitable antenna. For an existing receiver or Raspberry Pi, use Connect an existing decoder instead.
+
+Ships only: select Sea. Follow Shipping, messages and marine weather to add a USB serial AIS receiver or a compatible decoder. You do not need an aircraft dongle to configure an AIS source.
+
+Both: follow Air + sea on one map. Use one independent input per band. Do not leave the same tuner assigned to two decoders.
+
+### Know when it works
+
+Look for a rising accepted count, a recent report and then a position. Not every transmission contains a position. For aircraft check Station pulse (Ctrl+Shift+H); for vessels check Ships and Shipping messages. Record which input worked before changing another setting.
+
+Press F1 for offline help, Ctrl+K to search, Tab to move between controls and Alt+Left to go back from related guides. Use A− or A+ for article size. Save full guide writes a Markdown copy, not a settings backup.
+
+Related: [Your first reception](#start) · [Air + sea on one map](#mixed) · [Connect an existing decoder or USB receiver](#decoder-setup) · [Shipping, messages and marine weather](#shipping) · [Practice with prefilled dummy data](#practice) · [Troubleshoot: find the first failing step](#troubleshoot)
+
+<a id="mixed"></a>
+## Air + sea on one map
+
+Follow local ADS-B aircraft and AIS ships together. The traffic selector controls what you see; ATC Radar, Marine Radar and Map 3D control how it looks.
+
+### Example: a shore station with two USB devices
+
+1. Connect a supported 1090 MHz RTL-SDR with its antenna. Open Settings → Receiver and antenna (Ctrl+, opens Settings). Scan, choose the correct receiver, save and start it. Wait for aircraft reports before adding the second input.
+2. Connect a separate AIS receiver with a suitable marine VHF antenna. Choose Air + sea. In Settings → USB receivers and decoders, stop radio sources before editing. Add AIS serial, select the data port and match the device baud rate, normally 38,400. Leave sharing off. Save and start radio sources.
+3. Using a second compatible SDR instead? Use Add sea · AIS with the required decoder runtime, not AIS serial. Select a different tuner from the aircraft receiver. Up to eight additional profiles can be configured; the limit does not guarantee eight simultaneous radios on a particular PC.
+4. Check the aircraft list and Ships → All targets. Select a row with a current position. Zoom out if the ship and aircraft are far apart. A ship without a current fix can still have a name or voyage in the list. Switch to Shipping messages for reports; ACARS is a separate aircraft panel.
+5. Try Marine Radar with Air + sea still selected. Select Sea to see just ships and switch automatically to the marine view. Switch back to restore the previous air or mixed view. WX opens a bottom card; check the report time and source.
+
+### Alternative: keep the first receiver on the network
+
+Use a compatible Beast, AVR or SBS stream instead of the first USB device. This leaves the local USB port free for AIS. A second input is not reserved for FLARM. Confirm fresh data from both sides independently before enabling any alerts or provider connections.
+
+Marine Radar is a north-up map with approximate nautical-mile rings around the map centre. Map 3D uses a tilted ground plane and reported aircraft altitude. These views show reports, not physical radar echoes. Do not use them for navigation, traffic control or emergency decisions.
+
+Related: [Supported USB devices and drivers](#hardware) · [USB, network, serial and recording inputs](#inputs) · [Shipping, messages and marine weather](#shipping) · [Map, rings and the aircraft list](#map) · [No ships or marine weather](#ship-faults) · [Data sharing: choose a service and direction](#provider-setup)
+
+<a id="decoder-setup"></a>
+## Connect an existing decoder or USB receiver
+
+Choose by output format, not by brand. A web dashboard, feeder login and raw radio samples are not interchangeable with a decoded stream.
+
+### Use a running program
+
+1. Find the enabled output on your decoder. For dump1090, dump1090-fa, readsb or a PiAware station, look for Beast binary TCP (often 30005), AVR raw TCP (30002) or SBS / BaseStation TCP (30003). Confirm the actual port. Do not enter a dashboard URL.
+2. In Settings → Receiver and antenna choose the matching TCP input. On the same PC use 127.0.0.1. On another computer use its trusted LAN hostname or address. Enter the port separately, save and select Start receiver.
+3. Watch Station pulse for accepted messages. If connected but quiet, check that format and port match and the upstream receiver is getting live traffic. SBS positions cannot recreate raw frames or timing. Never connect an output back to its own input.
+
+### Which connection fits?
+
+RTL-SDR Blog V4 and A12E RTL2832U ADS-B / Mode-S have been tested on Windows. Blog V3, R820T / R820T2 variants, ADSBExchange Orange or Blue and FlightAware Pro Stick or Pro Stick Plus depend on the exact hardware, driver and band. A USB ID alone is not a reception test.
+
+FlightFeeder and Jetvision Radarcape / Air!Squitter: check for a documented, enabled stream on your firmware. Radarcape also has a read-only HTTP aircraft list. Plane Finder Radar Stick: where enabled, Plane Finder Client can provide Beast on 30055. This is not the Radar dashboard port.
+
+Mode-S Beast USB and serial adapters need the correct data interface and output format. Airspy, HackRF and SDRplay need a compatible external decoder for this route; they are not drop-in RTL-SDR devices. Keep the existing driver.
+
+Related: [USB, network, serial and recording inputs](#inputs) · [Supported USB devices and drivers](#hardware) · [Share a receiver with Plane Finder](#planefinder) · [Share one receiver with FlightAware, Flightradar24 and OpenSky Network](#contributor-feeders) · [USB not found, tuner unavailable or COM port busy](#usb-faults)
+
+<a id="provider-setup"></a>
+## Data sharing: choose a service and direction
+
+Receiving local reports, sending observations and requesting a provider’s data are different operations. A tab is not a subscription. Confirm permissions, costs and limits with the operator first.
+
+### Aviation
+
+Open Settings → Data sharing → Aviation. Flightradar24 (FR24) contribution uses the optional official feeder and a station key. Plane Finder (PlaneFinder) uses a receiver code for its observation uploader. Neither credential is an API key.
+
+FlightAware uses a separately configured PiAware feeder. OpenSky Network also needs its own compatible feeder. Both can use the same timestamped Beast contributor output (default TCP 31005) on a trusted network. Do not expose it publicly. Airframes has separate profile sharing and aircraft lookup options.
+
+For incoming data open Settings → API Data. Check eligibility, region, operation and caps for FR24, Plane Finder, FlightAware AeroAPI or OpenSky. Try one permitted manual request before enabling automatic requests. A local request count is not a bill. Never feed API results back as local reception.
+
+### Marine
+
+Open Settings → Data sharing → Marine. Select a partner and the correct local serial AIS source. Only use an assigned endpoint. Leave disabled if no assignment is confirmed. AISHub and AIS-catcher community requests have separate eligibility and keys. When both are eligible automatic requests alternate. Local observations take priority.
+
+VesselFinder, MyShipTracking, MarineTraffic, ShipXplorer and PocketMariner / Boat Beacon: check the assigned station and transport. Confirm current arrangements for FleetMon. For Shiptracker.live, CruiseMapper, VesselsValue, Spire Maritime or Kpler, do not assume an enabled public API or a working station contract.
+
+aprs.fi: use the HTTPS AIS option only if authorised. Keep voyage sharing off unless intended. It is separate from position sharing and does not enable a lookup API. Never relay someone else’s feed, GPS or own-vessel reports as local partner traffic.
+
+### Check and reverse
+
+1. Enable one service at a time. Save, wait for a locally received eligible report and check the provider’s own dashboard. A sent count or open socket cannot prove that you received credit.
+2. If credentials are rejected, stop automatic requests, check the credential type and plan, and respect retry limits. On experimental Linux, API Data credentials, Plane Finder sharing codes and Airframes API keys cannot be saved. Do not paste credentials into issue reports.
+3. To stop sharing disable the individual destination and save. Check other destinations and external feeders separately. Changing the traffic selector or hiding a panel does not stop transmission.
+
+Related: [Register and upload to Flightradar24](#sharing) · [Incoming API Data](#api-data) · [Share one receiver with FlightAware, Flightradar24 and OpenSky Network](#contributor-feeders) · [Airframes sharing, aircraft lookup and radio sources](#airframes-radio-sources) · [Shipping, messages and marine weather](#shipping) · [Privacy, credentials and network access](#privacy)
+
+<a id="troubleshoot"></a>
+## Troubleshoot: find the first failing step
+
+Start with the symptom. Do not reset a working profile, change drivers or post a log just because the map is empty.
+
+### No data or empty map
+
+1. Check the version in About OmniRadar and reproduce in Practice. If the problem is present there too, note the exact action and the result. Practice cannot test a real antenna or a provider.
+2. No aircraft: check Start receiver, then Ctrl+Shift+H. Stopped, reconnecting, waiting for data and quiet input mean different things. Quiet means no accepted messages for 30 seconds. For USB or COM errors open the USB guide below.
+3. No ships: verify radio sources are running, not just the aircraft receiver. Check Shipping messages for raw NMEA and Ships → All targets before changing map settings. Follow No ships or marine weather below.
+4. Counts rise but no markers: check the traffic selector, filters, report age and position. Select a positioned row and zoom out. A missing background map can indicate unavailable map tiles; it does not mean the radio has stopped. Check for recent rows before changing hardware.
+5. No alerts: confirm local eligible traffic, the rule, cooldown and quiet hours. Check in-app history before testing desktop sound or a remote destination. Practice, playback and a provider overlay are not a live alert test.
+
+### The app will not open or update
+
+Check for a running instance first. If using a portable package, keep the executable, runtime and _internal directories together. If using source, launch Practice with the same environment and check the pinned desktop dependencies. Missing native decoder components do not require a new API key.
+
+Check free space and the installed version before trying an update. A missing or older release is not an upgrade. If an installer, publisher or checksum is unexpected, stop. Keep the current installation and follow Backup and recovery before another attempt.
+
+Related: [USB not found, tuner unavailable or COM port busy](#usb-faults) · [No ships or marine weather](#ship-faults) · [No aircraft, sparse reception or blank map](#reception) · [Data sharing: choose a service and direction](#provider-setup) · [Backup and recovery after an upgrade](#recovery) · [Get support without sharing private data](#support-request)
+
+<a id="usb-faults"></a>
+## USB not found, tuner unavailable or COM port busy
+
+Separate the radio, its driver, the decoder and the display. Work on just one failed input at a time.
+
+### Device missing or busy
+
+1. Stop the affected receiver or radio sources normally. Note existing assignments. Close any other decoder using that device, or leave that decoder running and use its output instead. Never pull a live tuner to provoke a reconnect.
+2. Check the device list in the operating system. An RTL-SDR needs its supported SDR interface; an AIS serial adapter needs its vendor serial driver and a data port. Do not bind WinUSB to a COM port, a composite parent or another device.
+3. Scan again and match the intended serial number or USB port. Check for duplicate tuner assignments across the main receiver, additional profiles and other software. If two radios have identical identifiers, check the physical port before saving.
+4. If a tuner is unavailable or a USB read fails repeatedly, stop that source. With the device idle, check cable, power and hub capacity. Retry once using a known good connection. Do not increase gain to solve a missing tuner. If the fault returns, record the time and error, then stop retrying.
+
+### Device opens, but no reports
+
+Confirm decoder, band, antenna and any inline filter. A 1090 MHz aircraft filter can block marine VHF or ACARS. Compare counts over the same interval at the same location. Change one setting, check again and restore the previous value if reception worsens.
+
+For serial data, match the configured format, port and baud rate. For network data, verify the source program is listening on the intended trusted interface. Do not open a public firewall port to solve a local input problem.
+
+Related: [Supported USB devices and drivers](#hardware) · [Connect an existing decoder or USB receiver](#decoder-setup) · [Gain, sample rate and receiver tuning](#tuning) · [No ships or marine weather](#ship-faults) · [Get support without sharing private data](#support-request)
+
+<a id="ship-faults"></a>
+## No ships or marine weather
+
+Check the AIS source, the decoded report and the display in that order. A position, a name and a weather observation normally come from different messages.
+
+### Find the missing report
+
+1. No input: confirm Sea or Air + sea, an enabled source and running radio sources. For serial NMEA 0183 choose the data port, not the GPS or debug port. Match the manual: usually 38,400 baud, sometimes 4,800 or 115,200.
+2. Rejected lines: verify that the source supplies complete checksummed !AIVDM sentences and every part of a multipart report. !AIVDO is own vessel; GGA and RMC are GPS fixes, not surrounding ships. Do not edit checksums to force acceptance.
+3. Messages but no map target: clear the list filter, choose All targets and check position age. A static identity or safety report need not include coordinates. Check receiver and channel if two inputs hear the same MMSI. A missing value is not zero.
+4. No WX: in Sea open WX at the bottom of the map and check Shipping messages for a recent local weather or tide report. Ordinary vessel positions do not contain a forecast. Inspect the source and UTC time before comparing values.
+5. No ship alert: use Settings → Ship alerts, verify the nine-digit MMSI or threshold and test locally. Check cooldown, quiet hours, position and source. Imported tracks and own-vessel messages cannot trigger these alerts.
+
+### Before reconfiguring a shared serial source
+
+Stop radio sources and disable any partner using that profile before editing. Retest local reception first. Re-enable only the destinations you intend to use. Never post raw safety messages, exact positions or a partner endpoint in a public issue.
+
+Related: [Shipping, messages and marine weather](#shipping) · [Air + sea on one map](#mixed) · [Data sharing: choose a service and direction](#provider-setup) · [USB not found, tuner unavailable or COM port busy](#usb-faults) · [Get support without sharing private data](#support-request)
+
+<a id="recovery"></a>
+## Backup and recovery after an upgrade
+
+Preserve the working program and the complete private profile separately. A settings export does not contain all history, credentials or radio configuration.
+
+### Before you change anything
+
+1. Record the working version and input formats privately. Stop reception and close OmniRadar normally. Wait until writing has stopped. Do not copy a live database, overwrite the current profile or remove a working driver.
+2. Use Profiles, backups and upgrades below to identify the existing data folder. Older installations can retain FlightRadarWindows. Copy the closed folder to private storage. Compare file counts and verify that settings and history are present. Keep the previous trusted installer or complete portable folder separately.
+3. Use a matching platform package. After opening the new version, check About, input assignments, sharing choices, saved filters, history and recent local reception. Do not start another instance against the same profile.
+
+### If the upgrade fails
+
+Close the application. Preserve the failed state separately before attempting recovery. Do not point an older version at a migrated database. Recover a matching program and pre-upgrade backup together under the original account, or ask for help if you cannot identify a matching pair.
+
+Windows protected keys are user-bound. A profile copied to another computer or account may need credentials entered again. Keep backups and support exports private; uninstalling a program is not a secure way to erase backups.
+
+Related: [Profiles, backups and upgrades](#backup) · [Software updates from GitHub](#updates) · [Limit history and log file growth](#storage) · [Import and export INI settings](#import) · [Get support without sharing private data](#support-request)
+
+<a id="support-request"></a>
+## Get support without sharing private data
+
+Prepare a small reproducible example. Nothing in this guide uploads your profile or opens a support ticket.
+
+### Collect just enough detail
+
+1. Choose Support → Copy support report template. Paste it into a private editor. Add the input type, device model, decoder program and version, expected result and actual result. Include a short sequence that works with dummy data if possible.
+2. For aircraft use Station pulse → Copy summary. For shipping note whether accepted counts rose and whether a current position was available. Use Support → Logs and diagnostics to find the first relevant error, not an entire day of activity.
+3. Review every line. Remove keys, account codes, contact details, device serial numbers, station names, coordinates, file paths, network addresses, vessel and aircraft identifiers, message text and destination URLs. Use Practice instead of live screenshots. Do not attach a profile, database or raw diagnostics archive.
+4. For a reproducible application problem use Support → Copy issue tracker address and open it separately. For a private account, quota or station-credit problem use the provider’s own support channel. If a secret was exposed, revoke or rotate it with the provider.
+
+### Example report · synthetic
+
+Windows x64, AIS serial, 38,400 baud. Steps: start the test input, choose Air + sea, open Ships → All targets. Expected: one row with a position. Observed: one row with a name only. Accepted count increased; no position report yet. This distinguishes a missing fix from a missing USB device.
+
+Related: [Logs, diagnostics and requesting support](#logs) · [Privacy, credentials and network access](#privacy) · [Practice with prefilled dummy data](#practice) · [About, licence and project](#about)
+
 <a id="start"></a>
 ## Your first reception
 
@@ -75,6 +281,8 @@ Radio range depends on antenna, placement, local terrain, aircraft and interfere
 
 Uploading is optional. Plane Finder may return aircraft details with a matching upload reply. When you select an aircraft and a fresh Plane Finder registration is available, the app automatically searches Wikimedia Commons for public photos. The selected registration is sent to Commons; the photo is not sent by Plane Finder.
 
+Related: [Supported USB devices and drivers](#hardware) · [No aircraft, sparse reception or blank map](#reception) · [Practice with prefilled dummy data](#practice)
+
 <a id="planefinder"></a>
 ## Share a receiver with Plane Finder
 
@@ -95,6 +303,8 @@ Enable Show Plane Finder aircraft details to see registration, aircraft type, fl
 The returned details come from Plane Finder's reply to your own uploaded observations, not a global flight-data lookup. Results require an enabled sender, a matching callsign and a reply containing those fields. They can be absent even when the aircraft is received.
 
 When a fresh Plane Finder registration is available, selecting that aircraft automatically searches Wikimedia Commons for public images. Results that match the exact registration and have a reusable licence appear inline in the details panel. Each result shows photographer/licence attribution and links to its Commons file page; Open Plane Finder aircraft page links to Plane Finder. The selected registration is sent to Wikimedia Commons. Images are held in memory for display and are not saved as a local archive. This lookup does not use an undocumented Plane Finder photo endpoint. Photos may not exist, and no photo is included in Plane Finder's upload reply.
+
+Related: [Antenna location, altitude and range](#location) · [USB, network, serial and recording inputs](#inputs) · [Read the aircraft details panel](#details) · [MLAT status and verification](#mlat)
 
 <a id="receiver-views"></a>
 ## Explore receiver views and performance
@@ -122,6 +332,8 @@ Input stream rate is measured in bytes per second at the input boundary; it is n
 
 For a Plane Finder Radar device that exposes its client dashboard, enter that device's host in the Plane Finder client dashboard section of View → Receiver performance, then open the dashboard on port 30053. This is a link to the device dashboard; it does not make GPS-survey measurements available to other receiver hardware. GPS survey controls apply to compatible Plane Finder Radar hardware.
 
+Related: [Read the aircraft details panel](#details) · [Understand the Statistics screen](#statistics) · [Share a receiver with Plane Finder](#planefinder) · [Supported USB devices and drivers](#hardware)
+
 <a id="flarm"></a>
 ## Receive nearby FLARM aircraft in Australia
 
@@ -139,6 +351,8 @@ Use a separate, available Windows RTL-SDR and an antenna suitable for 917–926.
 The decoder recognises FLARM Air v6 and v7 position reports. Visibility depends on the aircraft transmitting a supported report, local terrain, antenna placement and the frequency the tuner can hear at that instant. The European 868 MHz plan uses different channels.
 
 No-track and stealth reports are excluded. FLARM positions are held temporarily for local display. The ADS-B sharing services, historical sightings and raw ADS-B outputs use their own input.
+
+Related: [Supported USB devices and drivers](#hardware) · [Antenna location, altitude and range](#location) · [No aircraft, sparse reception or blank map](#reception)
 
 <a id="hardware"></a>
 ## Supported USB devices and drivers
@@ -166,6 +380,8 @@ The intended receiver family is RTL2832U RTL-SDR with a suitable tuner for 1090 
 A device appearing in a USB list is not proof of usable reception. Airspy, HackRF, SDRplay, 978 MHz UAT and Kinetic proprietary binary modes are not supported USB paths in this application.
 
 Windows x64 is the tested release platform. Linux x86-64 source checks used a virtual X11 display and simulated serial inputs. A Linux package and physical USB receivers have not been verified on Linux. macOS is a future option.
+
+Related: [USB, network, serial and recording inputs](#inputs) · [No aircraft, sparse reception or blank map](#reception)
 
 <a id="inputs"></a>
 ## USB, network, serial and recording inputs
@@ -197,6 +413,8 @@ Host fields take a hostname or IP address without http://. The input TCP port ca
 
 Windows accepts 2.0 or 2.4 MHz USB/IQ sample rates. Linux's decoder requires 2.4 MHz. Windows playback runs at decoder processing speed; Linux playback is paced. Playback statistics are kept separate from live statistics.
 
+Related: [Gain, sample rate and receiver tuning](#tuning) · [RAW, SBS and Beast data outputs](#outputs) · [Recorded playback and dummy practice](#playback)
+
 <a id="tuning"></a>
 ## Gain, sample rate and receiver tuning
 
@@ -225,6 +443,8 @@ Begin with defaults, change one setting at a time, and compare accepted traffic 
 6. For a private rotating archive set Local message archive above zero (MiB). The message-capture folder in the application data directory contains JSON Lines arrays: Unix reception time, input, message type, hex payload, receiver clock, signal byte and corrected bits. Null means not provided. Anonymous replies append possible Mode A code and, only for valid Gillham patterns, an alternative Mode C pressure altitude; neither is an identified flight. SBS stores original line bytes including the terminator. Capture precedes app validation but follows radio demodulation. Oldest segments expire; dropped entries and disk errors are reported. No archive is uploaded.
 7. Try better antenna placement before assuming a tuning change can compensate for an unsuitable antenna.
 
+Related: [No aircraft, sparse reception or blank map](#reception) · [Antenna location, altitude and range](#location)
+
 <a id="location"></a>
 ## Antenna location, altitude and range
 
@@ -244,6 +464,8 @@ Your receiver location enables local range calculations and a useful map centre.
 Enter both latitude and longitude or leave both blank. The map starts globally when no station is configured. Distance filters cannot match when a station or fresh aircraft position is missing.
 
 Use the same accurate antenna location and altitude for the official feeder registration. MLAT also depends on timestamp quality, surrounding stations and vendor permission.
+
+Related: [Map, rings and the aircraft list](#map) · [MLAT status and verification](#mlat)
 
 <a id="shipping"></a>
 ## Shipping, messages and marine weather
@@ -298,6 +520,8 @@ AIS-catcher community access requires a genuine contributing station and an appr
 Enable automatic requests on both AISHub and AIS-catcher to alternate eligible providers. Each keeps its own saved key, filters, spacing and cooldown. Get positions uses only the selected tab. If a provider is unavailable, the other can continue at its own interval. The newest eligible report for each MMSI is shown, with its source.
 
 A fresh local position takes priority. An imported fix can retain local identity fields, labelled in vessel details. Only incoming local reports can trigger alerts. Imported positions are display-only and are never shared back. Review station location and data terms before joining.
+
+Related: [Map, rings and the aircraft list](#map) · [Airframes sharing, aircraft lookup and radio sources](#airframes-radio-sources) · [Privacy, credentials and network access](#privacy)
 
 <a id="map"></a>
 ## Map, rings and the aircraft list
@@ -396,6 +620,8 @@ Altitude at or above 10,000 ft is also shown as an approximate flight level, for
 
 The compass and the N/E/S/W labels on the rings follow your chosen north reference. The background map itself is drawn with true north up. For magnetic bearings, enter the current magnetic variation for your antenna location from a chart (degrees, east positive); the compass, cardinals and table bearings then read in degrees magnetic (°M). The app does not calculate variation itself.
 
+Related: [Read the aircraft details panel](#details) · [Create and save aircraft filters](#filters) · [Export aircraft and statistics](#export)
+
 <a id="details"></a>
 ## Read the aircraft details panel
 
@@ -434,6 +660,8 @@ Recent altitude and speed charts use received session history and show gaps. Hov
 
 Radio transmissions do not supply an airline database, registration, model, aircraft age, photo, route, scheduled times or confirmed departure/destination. Plane Finder may separately return registration, type, flight number or route for an aircraft matched to your upload. When you select an aircraft with a fresh returned registration, its public-photo search goes to Wikimedia Commons; neither radio messages nor the Plane Finder feeder reply supplies the image. Results appear inline and are not saved to a local image archive. None of this extra information is inferred.
 
+Related: [Create and save aircraft filters](#filters) · [Understand the Statistics screen](#statistics) · [Glossary and units](#glossary)
+
 <a id="filters"></a>
 ## Create and save aircraft filters
 
@@ -462,6 +690,8 @@ Display filters affect the map, radar, table and current-aircraft CSV. Reception
 
 All different fields must match together (AND). Values inside each code list are alternatives (OR). A narrow combination, unknown measurement or stale position can exclude every aircraft. Clear one condition at a time. Up to 20 presets can be saved.
 
+Related: [Practice with prefilled dummy data](#practice) · [Watch an aircraft or an emergency code](#alerts)
+
 <a id="alerts"></a>
 ## Watch an aircraft or an emergency code
 
@@ -481,6 +711,8 @@ A rule fires on first match or re-entry after a non-match/reception gap, subject
 
 Up to 50 rules can be saved. Playback requires an explicit per-rule opt-in and is labelled. Quiet hours keep events in history but silence delivery. Notifications are for hobby monitoring, not aviation safety or emergency response.
 
+Related: [Sound and desktop notifications](#local-alerts) · [Send an email alert](#email) · [Phone, ntfy, Discord and webhooks](#phone) · [Quiet hours, cooldowns and delivery status](#quiet) · [What an alert contains](#alert-content)
+
 <a id="local-alerts"></a>
 ## Sound and desktop notifications
 
@@ -496,6 +728,8 @@ Local alerts use the system chime and the operating system's native tray notific
 ### Interpret the result
 
 The local test requests a chime and notification; it does not send email or webhooks. A successful request does not certify that Windows displayed a toast or that you heard the sound. Quiet/focus modes and Linux desktop tray support can change the result.
+
+Related: [Watch an aircraft or an emergency code](#alerts) · [Quiet hours, cooldowns and delivery status](#quiet)
 
 <a id="email"></a>
 ## Send an email alert
@@ -523,6 +757,8 @@ Email uses your own SMTP provider and verified TLS. The app adds no subscription
 
 Windows secrets are encrypted for the Windows user with DPAPI; Linux uses owner-only files. Leaving a secret field blank preserves the stored secret. SMTP details are separate from the Flightradar24 sharing key. Delivery failures are recorded without automatic retries that could duplicate messages.
 
+Related: [Phone, ntfy, Discord and webhooks](#phone) · [Privacy, credentials and network access](#privacy) · [What an alert contains](#alert-content)
+
 <a id="phone"></a>
 ## Phone, ntfy, Discord and webhooks
 
@@ -542,6 +778,8 @@ Generic JSON contains title, message, icao and time. The message includes availa
 Anyone who knows a public ntfy topic may be able to read its messages. Use an authenticated/private destination for sensitive information. Treat webhook URLs as secrets. TLS certificate verification remains enabled; redirects are not followed by the delivery client.
 
 No destination is enabled by default. There are no automatic retries. Stopping cancels queued delivery and waits for any in-flight request.
+
+Related: [Send an email alert](#email) · [What an alert contains](#alert-content) · [Privacy, credentials and network access](#privacy)
 
 <a id="quiet"></a>
 ## Quiet hours, cooldowns and delivery status
@@ -563,6 +801,8 @@ Saved means the event is retained locally. Service acceptance means the remote s
 
 The app, receiver and relevant channels must remain running/enabled. If delivery stops, check quiet hours, rule criteria, cooldown, master switch and saved destination before changing reception settings.
 
+Related: [Watch an aircraft or an emergency code](#alerts) · [Sound and desktop notifications](#local-alerts)
+
 <a id="alert-content"></a>
 ## What an alert contains
 
@@ -581,6 +821,8 @@ An alert identifies the rule and aircraft, records the event time, and includes 
 ### Information that is absent
 
 No confirmed route, passenger details, registration, aircraft model or airline database is attached. Coordinates are observations, not a guarantee of the aircraft's current location. Alert history is subject to the configured retention/size budget.
+
+Related: [Read the aircraft details panel](#details) · [Privacy, credentials and network access](#privacy)
 
 <a id="statistics"></a>
 ## Understand the Statistics screen
@@ -610,6 +852,8 @@ Statistics are collected directly from decoded observations, independently of di
 
 Periods use minute-rounded boundaries. Empty minutes can include receiver downtime. Encounter tables show the latest 500 rows and alert tables 200; headline totals cover the retained selected period. Filters do not reduce collected history. Live and playback remain separate.
 
+Related: [Airports and proximity counts](#airports) · [Limit history and log file growth](#storage) · [Export aircraft and statistics](#export)
+
 <a id="airports"></a>
 ## Airports and proximity counts
 
@@ -627,6 +871,8 @@ The offline reference contains 5,282 large and medium airports worldwide from Ou
 An aircraft passing near an airport is not necessarily arriving or departing. These counts do not establish route, origin, destination or airport movements. OurAirports data is a public-domain reference, not a certified navigation database.
 
 The practice station is an arbitrary Atlantic point and is unrelated to airport examples or any user's home location.
+
+Related: [Understand the Statistics screen](#statistics) · [Antenna location, altitude and range](#location)
 
 <a id="storage"></a>
 ## Limit history and log file growth
@@ -651,6 +897,8 @@ CSV exports, diagnostic ZIPs, manual backups, input recordings, installation pac
 
 A full/unavailable disk leaves reception running and reports history loss. Queue overload and dropped reports are counted. Smaller budgets retain less history; sampling less frequently reduces snapshot volume. Back up important data before reducing limits because pruning removes old records.
 
+Related: [Understand the Statistics screen](#statistics) · [Logs, diagnostics and requesting support](#logs) · [Profiles, backups and upgrades](#backup)
+
 <a id="export"></a>
 ## Export aircraft and statistics
 
@@ -665,6 +913,8 @@ CSV exports create a file you choose; nothing is uploaded automatically. Formula
 ### Before sharing
 
 Exports can disclose aircraft positions and timestamps. Review the file before posting. Exports are not automatically aged or size-limited by the app. Table exports follow the displayed record limits; they are not an unlimited raw database dump.
+
+Related: [Create and save aircraft filters](#filters) · [Understand the Statistics screen](#statistics) · [Privacy, credentials and network access](#privacy)
 
 <a id="contributor-feeders"></a>
 ## Share one receiver with FlightAware, Flightradar24 and OpenSky Network
@@ -688,6 +938,8 @@ FlightAware PiAware and the OpenSky feeder can connect to the same live Beast ou
 Verify the receiver has live messages and the companion client can reach the address and port. A client on a separate host needs the receiver PC's LAN address. Use 127.0.0.1 only when the client and the app share the same network environment.
 
 For recorded I/Q and SBS inputs, the dedicated output pauses. AVR sources need to supply messages beginning with @ and the receiver timestamp. Plain AVR messages beginning with * have no timing and are skipped. The ordinary data outputs have their own settings.
+
+Related: [Register and upload to Flightradar24](#sharing) · [USB, network, serial and recording inputs](#inputs) · [RAW, SBS and Beast data outputs](#outputs) · [MLAT status and verification](#mlat)
 
 <a id="sharing"></a>
 ## Register and upload to Flightradar24
@@ -720,6 +972,8 @@ On Windows the vendor's Linux x86-64 executable runs through the bundled Blink/C
 
 The public source repository excludes vendor binaries. A full Windows package and feeder runtime must be obtained/prepared separately under their applicable terms.
 
+Related: [Share one receiver with FlightAware, Flightradar24 and OpenSky Network](#contributor-feeders) · [MLAT status and verification](#mlat) · [Privacy, credentials and network access](#privacy) · [USB, network, serial and recording inputs](#inputs)
+
 <a id="mlat"></a>
 ## MLAT status and verification
 
@@ -743,6 +997,8 @@ The built-in sender submits decoded aircraft observations. Plane Finder describe
 
 Plain AVR without timestamps and decoded SBS cannot supply MLAT timing. The project's live upload path has been tested, but active vendor MLAT has not been verified. A username or display-name change does not itself enable MLAT. Service permission and surrounding receiver coverage cannot be manufactured by local settings.
 
+Related: [Register and upload to Flightradar24](#sharing) · [Antenna location, altitude and range](#location)
+
 <a id="outputs"></a>
 ## RAW, SBS and Beast data outputs
 
@@ -764,6 +1020,8 @@ Stop receiver before saving. Enabled output ports must be distinct and between 1
 
 Only expose streams to a network you intend to share with. Setup does not create firewall rules. SBS input supports SBS forwarding only; it cannot reconstruct raw messages. Normal desktop use opens no browser and no HTTP control API.
 
+Related: [USB, network, serial and recording inputs](#inputs) · [Privacy, credentials and network access](#privacy)
+
 <a id="operation"></a>
 ## Startup, stale aircraft and reconnects
 
@@ -784,6 +1042,8 @@ Close the main window or choose File → Exit to stop receiver/feeder components
 
 A second launch using the same profile activates the existing application. Different test profiles can run separately; never have two processes compete for the same USB receiver or sharing key.
 
+Related: [Logs, diagnostics and requesting support](#logs) · [Limit history and log file growth](#storage)
+
 <a id="import"></a>
 ## Import and export INI settings
 
@@ -799,6 +1059,8 @@ The settings importer previews recognised receiver options from an INI file. It 
 ### Scope
 
 Recognised options are mapped into typed settings. Other original values may be preserved but remain unapplied. Arbitrary Linux procargs, Pi Wi-Fi, OS updates/shutdown and unsupported UAT/Kinetic modes are not recreated. Sharing keys belong in protected storage, not in public fixtures or issue reports.
+
+Related: [USB, network, serial and recording inputs](#inputs) · [Privacy, credentials and network access](#privacy) · [Profiles, backups and upgrades](#backup)
 
 <a id="playback"></a>
 ## Recorded playback and dummy practice
@@ -817,6 +1079,8 @@ Playback cannot be uploaded as live data. Alerts for playback require per-rule o
 
 The Support practice workspace is even more isolated: it holds examples in memory, does not save settings/history, send notifications, access USB or connect to destinations. Use it to learn filter matching, validation and alert content.
 
+Related: [Practice with prefilled dummy data](#practice) · [USB, network, serial and recording inputs](#inputs)
+
 <a id="practice"></a>
 ## Practice with prefilled dummy data
 
@@ -833,6 +1097,8 @@ Choose Support → Practice with dummy data for an editable sandbox. All values 
 ### Dummy identities
 
 DEMO101, DEMO202, SAMPLE3 and A00001–A00003 are fictional examples in this workspace, not asserted real flights. The station 0°, −30° is an arbitrary Atlantic point. example.invalid email/URL values cannot deliver messages. Never use these examples as real antenna or feeder registration details.
+
+Related: [Create and save aircraft filters](#filters) · [Watch an aircraft or an emergency code](#alerts) · [Limit history and log file growth](#storage)
 
 <a id="reception"></a>
 ## No aircraft, sparse reception or blank map
@@ -852,6 +1118,8 @@ Work from the source outward: USB visibility, decoder status, messages, position
 
 Connected hardware does not prove RF reception; RF messages do not prove a position; feeder connected does not prove uploaded aircraft; upload does not prove MLAT. Compare the relevant stage and report the exact observed error.
 
+Related: [Supported USB devices and drivers](#hardware) · [Logs, diagnostics and requesting support](#logs) · [Register and upload to Flightradar24](#sharing)
+
 <a id="logs"></a>
 ## Logs, diagnostics and requesting support
 
@@ -869,6 +1137,8 @@ Logs & diagnostics shows receiver/controller messages and can export a redacted 
 The built-in ZIP excludes sharing keys, antenna coordinates, raw logs, feeder monitor contents and registration answers. Do not zip your whole application profile: it can contain credentials, locations and a temporary feeder configuration.
 
 There is no automatic crash upload or issue submission. A report is not created by copying the template. Public GitHub issues are visible to everyone; never attach account passwords, sharing keys, webhook secrets or private station details.
+
+Related: [Privacy, credentials and network access](#privacy) · [No aircraft, sparse reception or blank map](#reception) · [About, licence and project](#about)
 
 <a id="backup"></a>
 ## Profiles, backups and upgrades
@@ -891,6 +1161,8 @@ Close the app cleanly before replacing installation files or backing up its prof
 
 A crash can leave a plaintext feeder configuration needed by the vendor process; normal stop deletes it and the next launch clears stale configuration. Keep profiles private. Manual backups and exports are outside the app's storage limits.
 
+Related: [Limit history and log file growth](#storage) · [Privacy, credentials and network access](#privacy)
+
 <a id="privacy"></a>
 ## Privacy, credentials and network access
 
@@ -912,6 +1184,8 @@ Do not publish the profile, real logs, registration answers, sharing key or webh
 
 A headless loopback HTTP API exists for explicit development tests. It is not part of normal desktop operation and its session URL/token should never be posted.
 
+Related: [Logs, diagnostics and requesting support](#logs) · [Register and upload to Flightradar24](#sharing) · [Phone, ntfy, Discord and webhooks](#phone)
+
 <a id="glossary"></a>
 ## Glossary and units
 
@@ -931,6 +1205,8 @@ Common terms used throughout the receiver, map, filters and statistics.
 | UTC offset | Local time's difference from UTC | Shown with event timestamps to reduce timezone ambiguity. |
 | Encounter | Locally observed reception period | Not a confirmed scheduled flight or airport movement. |
 
+Related: [Read the aircraft details panel](#details) · [Understand the Statistics screen](#statistics)
+
 <a id="about"></a>
 ## About, licence and project
 
@@ -944,9 +1220,11 @@ Dependencies retain their own licences. The official Flightradar24 feeder is pro
 
 ### Project and status
 
-Source and issue tracker: https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App . Support can copy these addresses; it never launches a browser automatically.
+Source and issue tracker: https://github.com/ufo8mycow14/OmniRadar . Support can copy these addresses; it never launches a browser automatically.
 
 This project is not affiliated with or endorsed by Flightradar24 AB. Windows x64 is the tested release target; Linux source support is experimental and macOS is deferred. Active MLAT and real external notification delivery remain separately verifiable features, not guaranteed outcomes.
+
+Related: [Logs, diagnostics and requesting support](#logs) · [Supported USB devices and drivers](#hardware)
 
 <a id="updates"></a>
 ## Software updates from GitHub
@@ -969,6 +1247,8 @@ The app closes the receiver cleanly, waits for the process to exit, runs the ins
 If download or preparation fails, the current app keeps running. If installation fails after shutdown, the helper records the failure and attempts to reopen the existing executable; the update page reports that the previous attempt failed. Review updates/install.log in the profile directory for setup details. Failed installation attempts and postponed versions are not retried automatically until a newer version appears; manual retry remains available. Download failures may retry at the next scheduled check.
 
 Checks and downloads contact GitHub, which sees your connection IP address. The app sends no receiver settings, sharing keys, aircraft data or history. Source and Linux builds do not automatically check or run a Windows installer.
+
+Related: [Your first reception](#start) · [Map, rings and the aircraft list](#map)
 
 <a id="api-data"></a>
 ## Incoming API Data
@@ -997,6 +1277,8 @@ FlightAware updates reported usage every ten minutes. Other apps using the accou
 For each request type, the app takes turns among providers you enabled for that data. A local cap, provider quota response, rejected key or temporary failure moves the request to the next eligible provider. A successful empty result completes the request. Paid APIs fetch at most one page per attempt.
 
 The daily and monthly counters measure data request attempts from this app profile, including failed attempts. They reset on UTC calendar boundaries and survive restarts. A provider may count credits or fees differently and other apps may use the same account. Check the provider dashboard for your account balance and billing period.
+
+Related: [Flightradar24 API data](#fr24-api) · [Airframes sharing, aircraft lookup and radio sources](#airframes-radio-sources)
 
 <a id="fr24-api"></a>
 ## Flightradar24 API data
@@ -1032,6 +1314,8 @@ The API token is stored separately from the Flightradar24 sharing key. Starting 
 
 See the Flightradar24 OpenAPI specification at https://fr24api.flightradar24.com/documentation/Flightradar24-API.yaml, the credit overview at https://fr24api.flightradar24.com/docs/credit-overview, the endpoint overview at https://fr24api.flightradar24.com/docs/endpoints/overview, the storage rules at https://fr24api.flightradar24.com/docs/storage-rules/ and subscription information at https://fr24api.flightradar24.com/subscriptions-and-credits/. Endpoint availability, retention rules and credit costs can change.
 
+Related: [Map, rings and the aircraft list](#map) · [Register and upload to Flightradar24](#sharing) · [Export aircraft and statistics](#export)
+
 <a id="waypoints"></a>
 ## Aviation waypoints on the map
 
@@ -1053,6 +1337,8 @@ The source is Robin A. Peel / FlightGear, GPL version 2 or later. Original notic
 1. Open Settings → Aviation waypoint data. Enter the source cycle/date if known and choose Import waypoint file. Import only data you are entitled to use. The date is user supplied, not verified.
 2. Use UTF-8 CSV with ident,latitude,longitude columns and decimal degrees, or X-Plane/FlightGear fix.dat/.dat.gz (600/1100/1101/1200 formats). Files are limited to 12 MB after decompression and 150,000 records. Invalid coordinates/files leave the previous data intact.
 3. The imported layer replaces the selected reference. Use historical reference and Use last import switch between them. Imported data stays in the local profile and is never uploaded; program updates retain it.
+
+Related: [Map, rings and the aircraft list](#map) · [Software updates from GitHub](#updates)
 
 <a id="airframes-radio-sources"></a>
 ## Airframes sharing, aircraft lookup and radio sources
@@ -1093,3 +1379,5 @@ Configure Airframes station sharing, aircraft detail lookups and additional radi
 Some Airframes requests may work without a saved key, while other requests may require account access. Availability and quotas depend on the provider and account. This app does not issue keys. Catalogue queries are on demand; check account usage when using account-specific access. Attribute Airframes and its feeder community when displaying API data, and follow Airframes' current API terms for redistribution, commercial use and retention.
 
 Receiver sharing is a separate opt-in. It does not require an API key, create an account station by itself, or confirm station credit. Airframes creates a station after its first live report; claim it from the same public IP address the feeder uses.
+
+Related: [No aircraft, sparse reception or blank map](#reception) · [Privacy, credentials and network access](#privacy) · [Flightradar24 API data](#fr24-api)

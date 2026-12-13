@@ -16,9 +16,9 @@ from typing import IO, Any, Callable, cast
 import urllib.parse
 import urllib.request
 
-from . import __version__
+from . import PROJECT_URL, __version__
 
-REPOSITORY = 'ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App'
+REPOSITORY = PROJECT_URL.removeprefix('https://github.com/')
 RELEASES_URL = 'https://api.github.com/repos/' + REPOSITORY + '/releases/latest'
 CHECK_INTERVAL = 12 * 60 * 60
 MAX_INSTALLER_BYTES = 256 * 1024 * 1024

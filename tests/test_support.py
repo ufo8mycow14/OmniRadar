@@ -13,6 +13,20 @@ from frw import __version__
 
 
 class HelpContentTests(unittest.TestCase):
+    def test_technical_guides_cover_hardware_providers_and_recovery(self):
+        for phrase, target in [('no ships', 'ship-faults'), ('COM port busy', 'usb-faults'),
+                               ('air sea', 'mixed'), ('recovery after an upgrade', 'recovery')]:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(search_topics(phrase)[0]['id'], target)
+        for phrase in ('A12E', 'Pro Stick Plus', 'readsb', 'R820T2', 'Air!Squitter', 'dump1090-fa',
+                       'Flightradar24', 'Plane Finder', 'FlightAware', 'OpenSky Network', 'Airframes',
+                       'AISHub', 'AIS-catcher', 'VesselFinder', 'MyShipTracking', 'MarineTraffic',
+                       'ShipXplorer', 'Boat Beacon', 'FleetMon', 'aprs.fi', 'Shiptracker.live',
+                       'CruiseMapper', 'VesselsValue', 'Spire Maritime', 'Kpler'):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(search_topics(phrase))
+        self.assertIn('https://github.com/ufo8mycow14/OmniRadar', guide_markdown())
+
     def test_searches_body_examples_and_multiple_words(self):
         self.assertIn('email', {t['id'] for t in search_topics('SMTP 587')})
         self.assertIn('storage', {t['id'] for t in search_topics('journal')})
@@ -53,6 +67,27 @@ class NativeSupportTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
         apply_desktop_style(cls.app)
+
+    def test_offline_shortcuts_and_back_restore_the_search(self):
+        from PySide6.QtWidgets import QPushButton
+        with patch('socket.socket.connect', side_effect=AssertionError('Unexpected network access')):
+            dialog = HelpDialog()
+            try:
+                buttons = {control.text(): control for control in dialog.findChildren(QPushButton)}
+                self.assertEqual(dialog.current_topic['id'], 'setup')
+                dialog.category.setCurrentText('Technical support')
+                dialog.search.setText('no ships')
+                for caption, topic in [('Air + sea', 'mixed'), ('Troubleshoot', 'troubleshoot'),
+                                       ('Get support', 'support-request'), ('Setup', 'setup')]:
+                    buttons[caption].click()
+                    self.assertEqual(dialog.current_topic['id'], topic)
+                    buttons['Back'].click()
+                    self.assertEqual(dialog.search.text(), 'no ships')
+                    self.assertEqual(dialog.category.currentText(), 'Technical support')
+                    self.assertEqual(dialog.current_topic['id'], 'ship-faults')
+                    self.assertFalse(dialog.back.isEnabled())
+            finally:
+                dialog.close()
 
     def test_help_results_empty_recovery_and_internal_navigation(self):
         dialog = HelpDialog()

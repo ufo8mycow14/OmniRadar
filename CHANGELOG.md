@@ -1,5 +1,11 @@
 # Changes
 
+## 2.6.0 — Setup and technical support · 13 December 2026
+
+- Added offline setup, mixed aircraft and ship reception, provider selection, symptom-based troubleshooting, backup, recovery and privacy-safe support procedures. Open them from Support or F1. Back (Alt+Left) restores the previous search and article.
+- Published a platform and device guide with synthetic screenshots. The exported manual and desktop share the same topics, cross-references and examples.
+- Moved the GitHub project, issue links and verified update source to `ufo8mycow14/OmniRadar`. The previous public Windows download is still version 0.21.1, not this source revision.
+
 ## 2.5.1 — Windows USB receiver recovery · 13 December 2026
 
 - **fix(receiver):** If the USB receiver opens before the tuner can be identified, stop that startup attempt before setting gain. The existing reconnect loop can try again without restarting the desktop. The update does not change USB drivers or receiver settings.

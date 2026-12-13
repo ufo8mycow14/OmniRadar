@@ -1,14 +1,14 @@
 # Windows download and source files
 
-OmniRadar 2.5.1 is a source update. The following files describe the earlier published build under its original name. They do not contain the new radar, Map 3D or shipping workspace.
+OmniRadar 2.6.0 is a source update. The following files describe the earlier published build under its original name. They do not contain the new radar, Map 3D or shipping workspace.
 
-[Download the latest verified Windows x64 installer, version 0.21.1](https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App/releases/download/v0.21.1/FlightRadar24-0.21.1-Windows-x64-Setup.exe)
+[Download the latest verified Windows x64 installer, version 0.21.1](https://github.com/ufo8mycow14/OmniRadar/releases/download/v0.21.1/FlightRadar24-0.21.1-Windows-x64-Setup.exe)
 
 Version 0.21.1 fixes a Plane Finder sharing fault that could stop uploads after a temporary failure. Since 0.12.0, the Windows app has also gained detachable, customisable aircraft details, additional receiver inputs, read-only Radarcape display and new opt-in sharing options. See the [changelog](../CHANGELOG.md) for changes by version.
 
 ## Install and start
 
-1. Download `FlightRadar24-0.21.1-Windows-x64-Setup.exe` from [Releases](https://github.com/ufo8mycow14/FlightRadar24---Contributor-Windows-Linux-App/releases/tag/v0.21.1).
+1. Download `FlightRadar24-0.21.1-Windows-x64-Setup.exe` from [Releases](https://github.com/ufo8mycow14/OmniRadar/releases/tag/v0.21.1).
 2. Run setup. The app and supported USB driver components are included. An existing healthy WinUSB binding is preserved. Windows elevation and driver-signature checks still apply.
 3. If you want to send received aircraft to Flightradar24, select **Install optional Flightradar24 sharing**. Setup downloads its unchanged component from `repo-feed.flightradar24.com` over HTTPS and checks both the archive and executable against pinned SHA-256 values. This step needs internet access and Windows `tar.exe` (included with Windows 10 version 1803 and later).
 4. Open **FlightRadar24** from the Start menu. Configure your source and actual antenna location in **Receiver settings**, save, then start reception. F1 opens the offline guide.
