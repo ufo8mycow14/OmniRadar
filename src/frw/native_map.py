@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QButtonGroup, QComboBox, QHBoxLayout, QLabel, QPus
 from . import __version__
 from .airport_paths import WIND_DEGREES, classify_live_flow, runways_for_wind, track_matches_filter
 from .spatial import Bounds, CollisionIndex
-from .aircraft_symbols import FIREFIGHTING_ROLES, aircraft_symbol, firefighting_role, symbol_radius
+from .aircraft_symbols import FIREFIGHTING_ROLES, SERVICE_ROLES, aircraft_symbol, firefighting_role, symbol_radius
 from .native_symbols import draw_aircraft_symbol
 from .native_sea_radar import draw_ais_symbol, draw_scope, marine_credits
 from .native_weather import WeatherOverlay
@@ -129,6 +129,7 @@ class _MapCanvas(QWidget):
     def __init__(self, parent: QWidget | None = None, cache_dir: str | Path | None = None) -> None:
         super().__init__(parent)
         self.setMinimumSize(300, 260)
+        self.service_points: list[dict[str, Any]] = []
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName('Map of received aircraft. Arrow keys pan; plus and minus zoom; Home centres antenna; 0 fits aircraft.')
         self.setMouseTracking(True)
@@ -414,6 +415,34 @@ class _MapCanvas(QWidget):
                              Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, line)
         painter.restore()
 
+    def _draw_service_aircraft(self, painter: QPainter) -> None:
+        if self.traffic_mode == 'sea' or not self.service_points:
+            return
+        painter.save()
+        painter.setFont(QFont('Segoe UI', 9, QFont.Weight.Bold))
+        now = time.time()
+        labels = CollisionIndex()
+        colour = '#77ddff'
+        for row in self.service_points:
+            if not 0 <= now - row['timestamp'] <= 120:
+                continue
+            label = f"API · {row['source']} · {row['icao']}"
+            point = self._screen(row['latitude'], row['longitude'])
+            if not self.rect().contains(point.toPoint()):
+                continue
+            painter.setPen(QPen(QColor('#0c1725'), 2))
+            painter.setBrush(QColor(colour))
+            painter.drawRect(QRectF(point.x()-5, point.y()-5, 10, 10))
+            box = QRectF(point.x()+10, point.y()-10, painter.fontMetrics().horizontalAdvance(label)+10, 20)
+            bounds = (box.left(), box.top(), box.right(), box.bottom())
+            if not any(left < box.right() and right > box.left() and top < box.bottom() and bottom > box.top()
+                       for left, top, right, bottom in labels.nearby(*bounds)):
+                labels.append(bounds)
+                painter.fillRect(box, QColor('#0c1725'))
+                painter.setPen(QColor(colour))
+                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
+        painter.restore()
+
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -452,6 +481,7 @@ class _MapCanvas(QWidget):
         if self.sea_radar:
             draw_scope(painter, self._centre_latitude(), world, bool(self.display.get('range_rings', True)),
                        bool(self.display.get('cardinals', True)))
+        self._draw_service_aircraft(painter)
         selected_icao = self.selected
         ordered = [] if self.traffic_mode == 'sea' else sorted(self.rows, key=lambda row: row.get('icao') == selected_icao)
         half_w = self.width() / 2.0
@@ -545,6 +575,11 @@ class _MapCanvas(QWidget):
             else:
                 _plane(painter, point, row.get('track'), chosen, emergency, flash_on, level,
                        symbol, flow=flow, firefighting_role=role)
+            service = SERVICE_ROLES.get(row.get('service_role', ''))
+            if service and not level and not emergency:
+                painter.setPen(QPen(QColor(service[2]), 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(point, radius + 2, radius + 2)
             if level:
                 painter.setPen(QPen(QColor('#ff2d3f' if level == 'red' else '#d6ae00'), 3 if flash_on else 1.6))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -560,6 +595,8 @@ class _MapCanvas(QWidget):
                 if not lines:
                     lines = [str(row.get('callsign') or row.get('icao') or '')[:32]]
                 lines.append(FIREFIGHTING_ROLES[role]['tag'])
+            elif service:
+                lines.append(service[1])
             # Warning identity remains visible even with ordinary labels hidden.
             if level:
                 if not lines:
@@ -1303,7 +1340,7 @@ class NativeMap(QWidget):
         layout.setSpacing(0)
         self.canvas = _MapCanvas(self, cache_dir)
         layout.addWidget(self.canvas, 1)
-        # Overlays drawn over the map, Flightradar24-style: the map keeps the space.
+        # Overlays drawn over the map so the map keeps the available space.
         self.summary = QLabel('Local airspace · waiting for aircraft positions', self.canvas)
         self.summary.setObjectName('mapChip')
         self.summary.setWordWrap(False)

@@ -1,5 +1,11 @@
 # Changes
 
+## 2.7.0 — Worldwide emergency aircraft and public OmniRadar Windows release · 19 December 2026
+
+- **feat(emergency):** Add worldwide emergency aircraft filters to the desktop and browser: **Airborne emergency aircraft** (explicitly reported airborne), **All emergency aircraft**, **Emergency signals** (transponder squawks), firefighting roles and other emergency services. On Windows, **Tools → Emergency aviation** lists current matches, evidence, unpositioned matches and a local verified aircraft register. Callsign hints and local register entries are not confirmed dispatches; no incident or fire feeds are included.
+- **feat(release):** Publish the complete **OmniRadar 2.7.0** vendor-free Windows x64 installer, portable archive, reviewed source archive, matching Qt/PySide6 6.12.1 + pyais/attrs corresponding-source archive and `SHA256SUMS.txt` on GitHub Releases, replacing the legacy `v0.21.1` download and enabling in-app OmniRadar updates.
+- **refactor(identity):** Update remaining application/process/window identifiers (`Global\OmniRadar-*` instance lock, popup window names, idle status bar label, About dialog notice and release documentation) to OmniRadar while retaining silent profile and upgrade continuity for existing stations.
+
 ## 2.6.0 — Setup and technical support · 13 December 2026
 
 - Added offline setup, mixed aircraft and ship reception, provider selection, symptom-based troubleshooting, backup, recovery and privacy-safe support procedures. Open them from Support or F1. Back (Alt+Left) restores the previous search and article.

@@ -105,7 +105,7 @@ function popupWindow() {
   let openedName = '';
   const state = setup((_url, name) => { openedName = name; return popup; });
   assert.equal(state.browser.module.exports.detach(), true);
-  assert.match(openedName, /^flight-radar-aircraft-details-/);
+  assert.match(openedName, /^omniradar-aircraft-details-/);
   assert.equal(state.root.ownerDocument, popup.document);
   assert.equal(state.detach.hidden, true);
   assert.equal(state.dock.hidden, false);

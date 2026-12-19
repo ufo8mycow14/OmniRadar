@@ -13,7 +13,7 @@ const DetailsWindow = (() => {
   let lastSelectionKey = '';
   let status = null;
   const preferenceKey = 'frw-aircraft-details-window-v1';
-  const windowName = 'flight-radar-aircraft-details-' +
+  const windowName = 'omniradar-aircraft-details-' +
     (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
   function setStatus(message) {

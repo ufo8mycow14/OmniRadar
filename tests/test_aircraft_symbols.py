@@ -31,7 +31,7 @@ class AircraftSymbolTests(unittest.TestCase):
         controller = Controller(receiver, lambda: None)
         key = controller.execute('/api/aircraft-key').data
         self.assertEqual(len(key['symbols']), 16)
-        self.assertEqual(len(key['roles']), 5)
+        self.assertEqual(set(key['roles']), {'water_bomber', 'helitak', 'firebird', 'firespotter', 'birddog', 'air_observer'})
         self.assertEqual(key['roles']['helitak']['symbol'], 'helicopter')
         status = controller.execute('/api/status').data
         aircraft = status['aircraft'][0]

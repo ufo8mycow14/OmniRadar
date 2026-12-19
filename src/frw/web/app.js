@@ -262,7 +262,13 @@ function aircraftMetadata(row){return row.planefinder&&typeof row.planefinder===
 function filteredAircraft(){
  if(!status)return [];
  const query=$('search').value.trim().toUpperCase();
+ const mode=$('emergency-filter')?.value;
  const rows=displayAircraft().filter(row=>{
+  if(mode==='airborne' && row.on_ground!==false)return false;
+  if(['all','airborne'].includes(mode) && !(row.map_emergency||row.service_role||row.firefighting_role))return false;
+  if(mode==='distress' && !row.map_emergency)return false;
+  if(mode==='fire' && !row.firefighting_role)return false;
+  if(mode && !['all','airborne','distress','fire'].includes(mode) && mode!==row.service_role)return false;
   const metadata=aircraftMetadata(row);
   const values=[row.icao,row.callsign,row.squawk,metadata.registration,metadata.type];
   return values.some(value=>String(value||'').toUpperCase().includes(query));
@@ -318,6 +324,7 @@ function renderAircraft(){
     const type=document.createElement('span');
     type.textContent=value==null||value===''?'—':value;td.append(type);
     const role=FrwMap.getVisual(row,false).role;
+    if(!role && row.service_role){const tag=document.createElement('span');tag.className='aircraft-table-role-tag';tag.textContent='Possible '+row.service_role;td.append(tag);}
     if(role){const tag=document.createElement('span');tag.className='aircraft-table-role-tag';tag.textContent=role.tag;tag.title=role.label+' · '+role.description;td.append(tag);}
    }else td.textContent=value==null||value===''?'—':typeof value==='number'?value.toLocaleString(undefined,{maximumFractionDigits:1}):value;
    tr.append(td);
@@ -327,13 +334,13 @@ function renderAircraft(){
  $('table-empty').hidden=rows.length>0;
  if(status.aircraft.length&&rows.length===0)$('table-empty').textContent='No aircraft match this filter.';
  else $('table-empty').textContent='No aircraft received yet. Reception depends on your antenna, location and nearby traffic.';
- appendFlarmRows(body);
+ if(!$('emergency-filter')?.value)appendFlarmRows(body);
  window.AircraftColumns?.applyRows();
  if(focusId){
   const target=Array.from(body.querySelectorAll('button.icao')).find(button=>button.dataset.aircraft===focusId);
   (target||$('search')).focus({preventScroll:true});
  }
- drawRadar();FrwMap.update(rows,config,selected,status.flarm?.tracks||[]);
+ drawRadar();FrwMap.update(rows,config,selected,$('emergency-filter')?.value?[]:status.flarm?.tracks||[]);
 }
 async function loadAircraftKey(){
  if(aircraftKeyLoaded||aircraftKeyLoading)return;
@@ -394,7 +401,7 @@ function drawRadar(){
  for(let i=1;i<=4;i++){ctx.beginPath();ctx.arc(cx,cy,r*i/4,0,Math.PI*2);ctx.stroke();ctx.fillText(String(max*i/4),cx+5,cy-r*i/4+12);}
  for(let a=0;a<8;a++){const angle=a*Math.PI/4;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.sin(angle)*r,cy-Math.cos(angle)*r);ctx.stroke();}
  ctx.fillText('N',cx-3,cy-r-9);ctx.fillText('E',cx+r+8,cy+3);ctx.fillText('S',cx-3,cy+r+16);ctx.fillText('W',cx-r-16,cy+3);
- const positions=displayAircraft().filter(row=>Number.isFinite(row.latitude)&&Number.isFinite(row.longitude));
+ const positions=filteredAircraft().filter(row=>Number.isFinite(row.latitude)&&Number.isFinite(row.longitude));
  const antenna=Number.isFinite(config?.latitude)&&Number.isFinite(config?.longitude);
  const centre=antenna?[config.latitude,config.longitude]:positions.length?[positions[0].latitude,positions[0].longitude]:null;
  $('radar-centre').textContent=centre?centre[0].toFixed(4)+'°, '+centre[1].toFixed(4)+'° · '+(antenna?'antenna':'first aircraft'):'Set your antenna location in Receiver';
@@ -706,6 +713,7 @@ $('apply-ini').onclick=()=>action(async()=>{if(importPreview!==$('ini-text').val
 $('export-ini').onclick=()=>action(()=>download('export','fr24feed.ini'),$('export-ini'));
 $('diagnostics').onclick=()=>action(()=>download('diagnostics','omniradar-diagnostics.zip'),$('diagnostics'));
 $('search').oninput=renderAircraft;
+if($('emergency-filter'))$('emergency-filter').onchange=renderAircraft;
 document.querySelectorAll('[data-sort-aircraft]').forEach(button=>{
  button.addEventListener('click',()=>setAircraftSort(button.dataset.sortAircraft));
 });

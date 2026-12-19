@@ -592,6 +592,41 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertIn('Not permitted by service', self.window.feed_status.text())
         self.assertNotIn('42', self.window.feed_status.text())
 
+    def test_worldwide_emergency_filter_no_fix_and_alerts(self):
+        window = self.window
+        monitor = window.emergency_monitor
+        window.rows = [{'icao': 'AA0001', 'callsign': 'BMB41', 'on_ground': False, 'latitude': 50, 'longitude': -1},
+                       {'icao': 'AA0002', 'callsign': 'HEMS1'}, {'icao': 'AA0003', 'squawk': '7700'},
+                       {'icao': 'AA0004', 'callsign': 'QFA4'}]
+        with patch.object(window, '_notify') as notify:
+            window.open_emergency()
+            self.assertEqual(monitor.watch.rowCount(), 3)
+            self.assertEqual(monitor.missing.rowCount(), 2)
+            self.assertEqual(monitor.tabs.count(), 3)
+            self.assertFalse(notify.called)
+            monitor.alert.setChecked(True)
+            monitor.apply_filter()
+            window._refresh_airspace()
+            notify.assert_called_once()
+            self.assertEqual(len(window.visible_rows()), 3)
+            self.assertEqual(len(window.map.canvas.rows), 1)
+            self.assertEqual(len(window.rows), 4)
+            window.emergency_filter.setCurrentIndex(window.emergency_filter.findData('medical'))
+            self.assertEqual([row['icao'] for row in window.visible_rows()], ['AA0002'])
+            window.emergency_filter.setCurrentIndex(0)
+            self.assertEqual(len(window.visible_rows()), 4)
+            monitor.editor.setPlainText('ICAO:AA0004,rescue')
+            monitor.save_registry()
+            window.emergency_filter.setCurrentIndex(window.emergency_filter.findData('rescue'))
+            self.assertEqual([row['icao'] for row in window.visible_rows()], ['AA0004'])
+            window.emergency_filter.setCurrentIndex(window.emergency_filter.findData('airborne'))
+            self.assertEqual([row['icao'] for row in window.visible_rows()], ['AA0001'])
+            self.assertFalse(window.map.canvas.grab().isNull())
+            monitor.seen.clear()
+            notify.reset_mock()
+            monitor.update_rows(window.rows, True)
+            notify.assert_not_called()
+
     def test_firefighting_role_is_visible_and_type_sort_still_uses_aircraft_type(self):
         self.window.rows = [
             {'icao': 'A00001', 'callsign': 'HTK01', 'firefighting_role': 'helitak',

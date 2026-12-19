@@ -370,7 +370,7 @@ class AboutDialog(QDialog):
         layout.addWidget(label('Copyright © 2026 ' + AUTHOR))
         layout.addWidget(label('Track aircraft and vessels on one map. Read ADS-B, Mode S and AIS reports, monitor local reception and choose what to share.'))
         layout.addWidget(label('Project source is open source. Dependencies retain their licences; the optional official feeder is proprietary and excluded from the project licence. No warranty under the applicable licence.'))
-        layout.addWidget(label('Independent community project. Not affiliated with or endorsed by Flightradar24 AB.'))
+        layout.addWidget(label('Independent community project. Product names identify optional service or hardware compatibility only, not affiliation or endorsement.'))
         address = label(PROJECT_URL)
         address.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(address)

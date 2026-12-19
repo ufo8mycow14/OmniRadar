@@ -10,7 +10,7 @@ Follow aircraft and vessels **at the same time, on the same map**. Connect an RT
 
 *Demo data, real desktop interface.* The yellow labels show flight altitude and speed. The blue symbols are ships. The selected ferry’s details appear on the right. Traffic, callsigns, identifiers and readings in these examples are fictional. Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
-> **Which version do I need?** This page describes **OmniRadar 2.6.0 source**. The public Windows installer is the older **FlightRadar24 0.21.1**. It does **not** include the combined map, marine features or new support centre. [Run the current source](#try-the-source-application) · [Older installer](#download-for-windows)
+> **Current release:** **OmniRadar 2.7.0** — [Download Windows x64 installer (.exe)](#download-for-windows) · [Run from source](#try-the-source-application) · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
@@ -66,15 +66,15 @@ Linux uses the equivalent virtual-environment commands with `python3` and `.venv
 
 ## Download for Windows
 
-**Legacy release only.** [Download FlightRadar24 0.21.1 — Windows x64 installer (.exe)](https://github.com/ufo8mycow14/OmniRadar/releases/download/v0.21.1/FlightRadar24-0.21.1-Windows-x64-Setup.exe)
+[Download OmniRadar 2.7.0 — Windows x64 installer (.exe)](https://github.com/ufo8mycow14/OmniRadar/releases/download/v2.7.0/OmniRadar-2.7.0-Windows-x64-Setup.exe)
 
-[All release files and checksums](https://github.com/ufo8mycow14/OmniRadar/releases/tag/v0.21.1) · [Installation guide](docs/RELEASE.md)
+[All release files and checksums](https://github.com/ufo8mycow14/OmniRadar/releases/tag/v2.7.0) · [Installation guide](docs/RELEASE.md)
 
-Download the installer, run it, then open **FlightRadar24** from the Start menu. Python and a browser are not required. Setup includes the app and offline USB driver components. To share reception with Flightradar24, select **Install optional Flightradar24 sharing** during setup; that component downloads directly from its vendor and requires internet access. You can also add it by running setup again later.
+Download the installer, run it, then open **OmniRadar** from the Start menu. Python and a browser are not required. Setup includes the app, combined ATC Radar / Marine Radar / Map 3D views, emergency aircraft filters, offline help and offline USB driver components. To share aircraft reception with Flightradar24, select **Install optional Flightradar24 sharing** during setup; that component downloads directly from its vendor and requires internet access. You can also add it by running setup again later.
 
 This release is for **64-bit Windows**. It is unsigned; no verified-publisher certificate is claimed. Linux binaries and a macOS installer are not available yet.
 
-> This community project is not affiliated with or endorsed by Flightradar24 AB. The optional official feeder is proprietary and separately licensed. It is obtained directly from Flightradar24, not redistributed in our installer. The app, dependency source archives, build instructions and licences are available with the release.
+> This community project is not affiliated with or endorsed by Flightradar24 AB or any other listed service. The optional official `fr24feed` component is proprietary and separately licensed; it is obtained directly from Flightradar24, not redistributed in our installer. The app, dependency source archives, build instructions and licences are available with the release.
 
 ## USB receivers
 
@@ -136,6 +136,12 @@ Set regional requests, eligible providers and local caps in **Settings → API D
 | **FleetMon**, **Shiptracker.live**, **CruiseMapper**, **VesselsValue**, **Spire Maritime**, **Kpler** | Configuration references only until the operator confirms your arrangement. No verified general-purpose feed or API access is promised. |
 
 Ordinary UDP relay traffic is **not encrypted** and can include safety messages. Keep destinations off unless approved. Do not upload imported traffic. [Marine partner checklist](docs/PROVIDERS.md#marine) · [Automatic requests](docs/PROVIDERS.md#automatic-marine-requests) · [aprs.fi uploads](docs/PROVIDERS.md#aprsfi-ais-uploads)
+
+## Worldwide emergency aircraft
+
+Select Airborne emergency aircraft to show only matches reported in flight. All emergency aircraft also includes ground and unknown flight states. Emergency signals isolates transponder alerts from service roles such as water bombers, air ambulances, search and rescue, and police aviation.
+
+On Windows, open Tools → Emergency aviation to check the evidence and see matches without positions. Add verified registrations or ICAO addresses under Aircraft register. Callsigns suggest a role, not a confirmed mission. The filter works worldwide but only sees available reports. It does not map fires or incidents.
 
 ## Features
 

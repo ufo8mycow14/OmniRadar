@@ -8,7 +8,7 @@
       {
         "heading": "Before you connect",
         "steps": [
-          "Check Support → About OmniRadar. This guide is for OmniRadar, not the older FlightRadar24 0.21.1 download. The complete Windows x64 package includes native components that are not in a source checkout. Linux x86-64 is experimental; there is no supported macOS or mobile installer.",
+          "Check Support → About OmniRadar. The complete Windows x64 installer includes native components that are not in a source checkout. Linux x86-64 is experimental; there is no supported macOS or mobile installer.",
           "No receiver yet? Choose Practice with dummy data here. Change the sample filter, preview a match and reset it. Practice uses no live profile, network or alert delivery. It is not a live traffic simulator.",
           "For real reception, check that another program is not using the same device. Use its decoded output instead if you want to keep it running. Start with sharing and API requests off. Map tiles, lookups and update checks are separate network features."
         ]
@@ -770,11 +770,18 @@
         ]
       },
       {
+        "heading": "Find airborne emergency aircraft",
+        "paragraphs": [
+          "Select Airborne emergency aircraft to show only matches reported in flight. All emergency aircraft also includes ground and unknown flight states. Emergency signals isolates transponder alerts from service roles such as water bombers, air ambulances, search and rescue, and police aviation.",
+          "On Windows, open Tools → Emergency aviation to check the evidence and see matches without positions. Add verified registrations or ICAO addresses under Aircraft register. Callsigns suggest a role, not a confirmed mission. The filter works worldwide but only sees available reports. It does not map fires or incidents."
+        ]
+      },
+      {
         "heading": "Identify aircraft silhouettes",
         "paragraphs": [
           "Shapes and sizes follow the received ADS-B emitter category: light, small, large, high-vortex, heavy, high-performance, helicopter/rotorcraft, glider, lighter-than-air, parachutist, ultralight, uncrewed and space/transatmospheric craft. Surface vehicles and ground obstacles have distinct symbols too.",
           "Open Aircraft key on the Windows or browser map to see each silhouette alongside its name. The Windows Tools → Aircraft symbol guide menu also opens the key. Hover over an aircraft to read its category.",
-          "The key includes Air Observers, Helitak, Firebird, Firespotter and Birddog. Recognised firefighting callsigns carry a role tag on the map and in the aircraft list. When a role matches and the broadcast category is unknown, the marker uses the role's pictogram and the category still reads Unknown category. Other unknown categories use a directional marker. A role tag identifies a callsign convention. The current assignment and exact aircraft model can require other information.",
+          "The key includes Water bombers, Air Observers, Helitak, Firebird, Firespotter and Birddog. Recognised firefighting callsigns carry a role tag on the map and in the aircraft list. When a role matches and the broadcast category is unknown, the marker uses the role's pictogram and the category still reads Unknown category. Other unknown categories use a directional marker. A role tag identifies a callsign convention. The current assignment and exact aircraft model can require other information.",
           "Silhouettes turn with received ground track. Balloons, parachutists and obstacles stay upright. Live aircraft and their dotted trailing lines are colour-coded by observed flow: emerald green for descending arrivals, royal blue for climbing departures, teal for en-route/level traffic, and slate on the ground. Selected aircraft stay amber; emergency and estimated-conflict colours and flashing apply to every silhouette with highest priority."
         ]
       },

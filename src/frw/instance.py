@@ -134,8 +134,8 @@ class ProfileInstance:
         self._sid = sid
         identity = (sid + '\0' + os.path.normcase(os.path.normpath(str(self.directory)))).encode('utf-8')
         digest = hashlib.sha256(identity).hexdigest()
-        self._mutex_name = 'Global\\FlightRadar24-' + digest + '-mutex'
-        self._event_name = 'Global\\FlightRadar24-' + digest + '-activate'
+        self._mutex_name = 'Global\\OmniRadar-' + digest + '-mutex'
+        self._event_name = 'Global\\OmniRadar-' + digest + '-activate'
         self._mutex: int | None = None
         self._event: int | None = None
         self._owner_thread: int | None = None
@@ -163,13 +163,13 @@ class ProfileInstance:
         else:
             base = Path(tempfile.gettempdir())
         if base == Path(tempfile.gettempdir()):
-            base = base / f'flightradar24-{uid}'
+            base = base / f'omniradar-{uid}'
             base.mkdir(mode=0o700, parents=True, exist_ok=True)
             info = base.stat()
             if info.st_uid != uid or info.st_mode & 0o077:
                 raise PermissionError('Cannot create a private per-user instance directory.')
-        self._posix_lock_path = base / f'flightradar24-{digest}.lock'
-        self._posix_socket_path = base / f'flightradar24-{digest}.sock'
+        self._posix_lock_path = base / f'omniradar-{digest}.lock'
+        self._posix_socket_path = base / f'omniradar-{digest}.sock'
         self._posix_lock: int | None = None
         self._posix_socket: socket.socket | None = None
         self._posix_socket_type = socket

@@ -22,7 +22,7 @@ The project-authored controller/UI and documentation use GNU GPL v3 or later (se
 | pyserial | 3.5 | BSD licence; source and licence included. |
 | pyais | 3.3.1 | AIS payload decoding. MIT licence in the packaged `pyais-3.3.1.dist-info/licenses` directory. [Source](https://pypi.org/project/pyais/3.3.1/) |
 | attrs | 26.1.0 | Data classes for pyais. MIT licence in `attrs-26.1.0.dist-info/licenses`. [Source](https://pypi.org/project/attrs/26.1.0/) |
-| Python | 3.12.14, bundled interpreter/runtime | Python Software Foundation licence and bundled component notices retained from the exact build interpreter. |
+| Python | 3.12.16, bundled interpreter/runtime | Python Software Foundation licence and bundled component notices retained from the exact build interpreter. |
 | PyInstaller | 6.22.3 | Build tool/bootloader. GPL with its documented bootloader exception. |
 | Qt for Python (PySide6 Essentials and shiboken6) | 6.12.1 | Native Qt Widgets and Qt Network controls, distributed using the LGPLv3 option. Qt Quick and Qt WebEngine are not used. Licence texts, upstream notices and exact versioned source/archive hashes are under `runtime/licenses/qt`; shared libraries remain replaceable. See [Qt for Python licensing](https://doc.qt.io/qtforpython-6/licenses.html) and the package's `SOURCE-AND-NOTICES.md`. |
 | OpenStreetMap | Worldwide map tiles, `https://tile.openstreetmap.org/` | Map data © OpenStreetMap contributors, ODbL. Attribution is displayed on the map. Tile use is subject to `https://operations.osmfoundation.org/policies/tiles/`; no bulk downloads or offline tile archive are provided. |

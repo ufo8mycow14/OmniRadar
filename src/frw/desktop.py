@@ -24,7 +24,9 @@ from PySide6.QtWidgets import (
 )
 
 from . import PRODUCT, PROJECT_URL, TAGLINE, __version__
-from .aircraft_symbols import FIREFIGHTING_ROLES, firefighting_role
+from .aircraft_symbols import FIREFIGHTING_ROLES, SERVICE_ROLES, firefighting_role
+from .emergency_aviation import FILTERS, classify, matches_service
+from .native_emergency import EmergencyMonitor
 from .airport_paths import (
     WIND_DIRECTIONS, airport_runways, nearest_bundled_airports, runways_for_wind, track_matches_filter,
 )
@@ -266,6 +268,8 @@ class OmniRadarWindow(QMainWindow):
         self.resize(1440, 960)
         self.setMinimumSize(920, 650)
         self._build()
+        self.emergency_monitor = EmergencyMonitor(self)
+        self.emergency_filter.currentIndexChanged.connect(self._emergency_changed)
         app.screenRemoved.connect(self._screen_removed)
         self._sync_airports_context()
         self._sync_display_controls()
@@ -355,7 +359,7 @@ class OmniRadarWindow(QMainWindow):
         self.metrics.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.metrics.setMinimumWidth(0)
         top_row.addWidget(self.metrics, 4)
-        self.feed_status = ToolbarLabel('Flightradar24 upload: stopped')
+        self.feed_status = ToolbarLabel('Upload: stopped')
         self.feed_status.setObjectName('feedStatus')
         self.feed_status.setTextFormat(Qt.TextFormat.PlainText)
         self.feed_status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -398,6 +402,13 @@ class OmniRadarWindow(QMainWindow):
         self.search_box.setMaximumWidth(520)
         self.search_box.textChanged.connect(self._search_changed)
         header.addWidget(self.search_box, 1)
+        self.emergency_filter = QComboBox()
+        self.emergency_filter.setAccessibleName('Worldwide emergency aircraft filter')
+        self.emergency_filter.setToolTip('Filter map and aircraft list. Tools → Emergency aviation for sources, alerts and register.')
+        self.emergency_filter.setMaximumWidth(205)
+        for service, title in FILTERS.items():
+            self.emergency_filter.addItem(title, service)
+        header.addWidget(self.emergency_filter)
         header.addStretch(1)
         self._screen_button = QPushButton('Move to monitor')
         self._screen_menu = QMenu(self._screen_button)
@@ -625,6 +636,7 @@ class OmniRadarWindow(QMainWindow):
                 self._export_action = action
         menu = self.menuBar().addMenu('&Tools')
         menu.addAction('Find a tool…', self._find_tool).setShortcut(QKeySequence('Ctrl+K'))
+        menu.addAction('Emergency aviation…', self.open_emergency)
         menu.addSeparator()
         menu.addAction('Station journal…', self._open_journal).setShortcut(QKeySequence('Ctrl+Shift+J'))
         pulse_action = menu.addAction('Station pulse…', self._open_pulse)
@@ -1210,6 +1222,21 @@ class OmniRadarWindow(QMainWindow):
     def _station(self) -> tuple[float, float] | None:
         lat, lon = self.config.get('latitude'), self.config.get('longitude')
         return (lat, lon) if lat is not None and lon is not None else None
+
+    def open_emergency(self) -> None:
+        monitor = self.emergency_monitor
+        monitor.show()
+        monitor.raise_()
+        monitor.activateWindow()
+        self._refresh_airspace()
+
+    def _emergency_changed(self) -> None:
+        mode = self.emergency_filter.currentData()
+        if mode:
+            if self.traffic.currentData() == 'sea':
+                self.traffic.setCurrentIndex(self.traffic.findData('both'))
+            self.emergency_monitor.mode.setCurrentIndex(self.emergency_monitor.mode.findData(mode))
+        self._refresh_airspace()
 
     def _search_changed(self, text: str) -> None:
         self._search_text = text or ''
@@ -1969,6 +1996,7 @@ class OmniRadarWindow(QMainWindow):
             Tool('Marine Radar', 'sea shipping AIS range rings north up', partial(self._show_map_mode, 'marine')),
             Tool('Map 3D', 'airspace altitude perspective tilt', partial(self._show_map_mode, 'map3d')),
             Tool('Find aircraft', 'callsign registration squawk icao table', self._find_aircraft),
+            Tool('Emergency aviation', 'worldwide rescue firefighting bomber police medical airborne alerts', self.open_emergency),
             Tool('Aircraft symbol guide', 'key legend colour', self._open_symbol_guide),
             Tool('Aviation waypoints', 'reference navigation', self.open_waypoint_data),
             Tool('Airframes and radio sources', 'acars decoder', self.open_airframes_settings),
@@ -2184,6 +2212,9 @@ class OmniRadarWindow(QMainWindow):
         return self._filter_rows(self.rows if self._merged_rows is None else self._merged_rows)
 
     def _filter_rows(self, rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        mode = self.emergency_filter.currentData()
+        if mode:
+            rows = [row for row in rows if matches_service(row, mode)]
         if self.features.get('filter_enabled'):
             station=(self.config.get('latitude'),self.config.get('longitude'))
             rows = [r for r in rows if matches(r,self.features['filter'],station)]
@@ -2478,6 +2509,13 @@ class OmniRadarWindow(QMainWindow):
         self.api_badge.setText('Flightradar24 · ' + status)
         self.api_badge.setToolTip('Display only · ' + status + '\nClick to change API settings.')
         self.api_badge.setVisible(snapshot['enabled'])
+        monitor = self.emergency_monitor
+        combined = self.rows if self._merged_rows is None else self._merged_rows
+        classified = [classify(row, monitor.fleet) for row in combined]
+        if any('service_role' in row for row in classified):
+            self._merged_rows = classified
+        paused = playback or self.config.get('receiver') == 'practice' or (self.last_status or {}).get('input') in ('iq-file', 'practice')
+        monitor.update_rows(classified, paused)
         self._update_positions()
         self._update_table()
         self._poll_detail()
@@ -2503,7 +2541,7 @@ class OmniRadarWindow(QMainWindow):
         if self._status_missing:
             self.map._air_summary = 'Receiver unavailable · ' + ('API positions only' if rows else 'Waiting for an update')
         flarm = (self.last_status or {}).get('flarm') or {}
-        self.map.set_flarm_tracks(flarm.get('tracks', []), self.selected)
+        self.map.set_flarm_tracks([] if self.emergency_filter.currentData() else flarm.get('tracks', []), self.selected)
         alert = self.conflicts['alerts'].get(self.selected)
         if alert:
             self.conflict_detail.setText(alert['summary'] + '\nEstimate only · not TCAS or navigation guidance')
@@ -2517,6 +2555,8 @@ class OmniRadarWindow(QMainWindow):
             total_rows = self.rows if self._merged_rows is None else self._merged_rows
             api_shown = sum(1 for r in rows if r.get('source') == 'fr24-api')
             api_note = f' ({api_shown} FR24 API)' if api_shown else ''
+            if self.emergency_filter.currentData():
+                api_note += ' · ' + self.emergency_filter.currentText()
             radarcape_shown = sum(1 for r in rows if r.get('source') == 'radarcape-http')
             radarcape_note = f' ({radarcape_shown} Radarcape)' if radarcape_shown else ''
             self.filter_status.setText(f'{len(rows)} / {len(total_rows)} aircraft shown{api_note}{radarcape_note}'+(' · '+describe(self.features['filter']) if self.features['filter_enabled'] else ' · All aircraft')+(' · Find: '+self._search_text.strip() if self._search_text.strip() else ''))
@@ -2539,7 +2579,7 @@ class OmniRadarWindow(QMainWindow):
              'altitude': track['altitude_m'] * 3.280839895 if isinstance(track.get('altitude_m'), (int, float)) else None,
              'groundspeed': track.get('ground_speed_kts'), 'track': track.get('heading_deg'),
              'seen': max(0, now - track.get('observed_at', now)) if isinstance(track.get('observed_at'), (int, float)) else None}
-            for track in flarm.get('tracks', []) if isinstance(track, dict)
+            for track in flarm.get('tracks', []) if not self.emergency_filter.currentData() and isinstance(track, dict)
             and isinstance(track.get('expires_at'), (int, float)) and track['expires_at'] > now
         ]
         display = self._display()
@@ -2590,6 +2630,8 @@ class OmniRadarWindow(QMainWindow):
                 aircraft_type = str(metadata.get('type') or '—')
                 if role_spec:
                     aircraft_type += ' · ' + role_spec['tag']
+                elif row.get('service_role') in SERVICE_ROLES:
+                    aircraft_type += ' · ' + SERVICE_ROLES[row['service_role']][1]
                 values = (
                     str(row.get('callsign') or '').strip() or '—',
                     '—' if row.get('_flarm') or str(icao).startswith('FR24:') else str(icao or ''),
@@ -2949,6 +2991,7 @@ class OmniRadarWindow(QMainWindow):
         if self._closing:
             return
         self._save_ui_state()
+        self.emergency_monitor.close()
         if hasattr(self, 'weather_card'):
             self.weather_card._timer.stop()
         if self.updater:

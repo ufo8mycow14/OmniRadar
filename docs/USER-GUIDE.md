@@ -1,6 +1,6 @@
 # OmniRadar user guide
 
-Version 2.6.0 · Kieran O'Rourke
+Version 2.7.0 · Kieran O'Rourke
 
 All example aircraft, vessels, coordinates and delivery addresses are dummy data. Practice never changes your live profile.
 
@@ -64,7 +64,7 @@ Start with one local source. Once reports arrive, add a second source or an opti
 
 ### Before you connect
 
-1. Check Support → About OmniRadar. This guide is for OmniRadar, not the older FlightRadar24 0.21.1 download. The complete Windows x64 package includes native components that are not in a source checkout. Linux x86-64 is experimental; there is no supported macOS or mobile installer.
+1. Check Support → About OmniRadar. The complete Windows x64 installer includes native components that are not in a source checkout. Linux x86-64 is experimental; there is no supported macOS or mobile installer.
 2. No receiver yet? Choose Practice with dummy data here. Change the sample filter, preview a match and reset it. Practice uses no live profile, network or alert delivery. It is not a live traffic simulator.
 3. For real reception, check that another program is not using the same device. Use its decoded output instead if you want to keep it running. Start with sharing and API requests off. Map tiles, lookups and update checks are separate network features.
 
@@ -567,13 +567,19 @@ Labels normally show the callsign or ICAO address, then altitude or GND and grou
 11. An aircraft broadcasting an emergency squawk (7500, 7600 or 7700) or transponder emergency state flashes red on the map with a pulsing ring, and its list row is red. Display & units can switch the flashing off for a steady red marker. It is shown as received and is not independently verified.
 12. Window size and layout are remembered for next time. Close the details panel to regain space. The system tray icon shows live receiver status on hover, brings the window forward on click, and provides quick Start/Stop receiver and navigation actions on right-click.
 
+### Find airborne emergency aircraft
+
+Select Airborne emergency aircraft to show only matches reported in flight. All emergency aircraft also includes ground and unknown flight states. Emergency signals isolates transponder alerts from service roles such as water bombers, air ambulances, search and rescue, and police aviation.
+
+On Windows, open Tools → Emergency aviation to check the evidence and see matches without positions. Add verified registrations or ICAO addresses under Aircraft register. Callsigns suggest a role, not a confirmed mission. The filter works worldwide but only sees available reports. It does not map fires or incidents.
+
 ### Identify aircraft silhouettes
 
 Shapes and sizes follow the received ADS-B emitter category: light, small, large, high-vortex, heavy, high-performance, helicopter/rotorcraft, glider, lighter-than-air, parachutist, ultralight, uncrewed and space/transatmospheric craft. Surface vehicles and ground obstacles have distinct symbols too.
 
 Open Aircraft key on the Windows or browser map to see each silhouette alongside its name. The Windows Tools → Aircraft symbol guide menu also opens the key. Hover over an aircraft to read its category.
 
-The key includes Air Observers, Helitak, Firebird, Firespotter and Birddog. Recognised firefighting callsigns carry a role tag on the map and in the aircraft list. When a role matches and the broadcast category is unknown, the marker uses the role's pictogram and the category still reads Unknown category. Other unknown categories use a directional marker. A role tag identifies a callsign convention. The current assignment and exact aircraft model can require other information.
+The key includes Water bombers, Air Observers, Helitak, Firebird, Firespotter and Birddog. Recognised firefighting callsigns carry a role tag on the map and in the aircraft list. When a role matches and the broadcast category is unknown, the marker uses the role's pictogram and the category still reads Unknown category. Other unknown categories use a directional marker. A role tag identifies a callsign convention. The current assignment and exact aircraft model can require other information.
 
 Silhouettes turn with received ground track. Balloons, parachutists and obstacles stay upright. Live aircraft and their dotted trailing lines are colour-coded by observed flow: emerald green for descending arrivals, royal blue for climbing departures, teal for en-route/level traffic, and slate on the ground. Selected aircraft stay amber; emergency and estimated-conflict colours and flashing apply to every silhouette with highest priority.
 

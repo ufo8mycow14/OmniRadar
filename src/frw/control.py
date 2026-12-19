@@ -14,6 +14,7 @@ from .aircraft_symbols import aircraft_key, aircraft_symbol, firefighting_role
 from .config import ConfigError, validate
 from .conflicts import ConflictAlert, evaluate_conflicts
 from .display import is_emergency
+from .emergency_aviation import classify
 from .flarm import list_devices as list_flarm_devices
 from .migration import import_ini, export_ini, export_pi24_profile
 from .planefinder_registration import RegistrationError, create_share_code, registration_draft
@@ -40,8 +41,9 @@ class ControlResult:
 
 def _map_row(row: Record, airports: list[Record], alerts: dict[str, ConflictAlert]) -> Record:
     alert = alerts.get(row.get('icao', ''))
+    candidate = classify(row, {})
     return {
-        **row,
+        **candidate,
         'symbol': aircraft_symbol(row),
         'firefighting_role': firefighting_role(row),
         'flow': classify_live_flow(row, airports) or 'enroute',

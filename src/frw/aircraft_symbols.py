@@ -36,6 +36,11 @@ SYMBOLS = {
 
 # Keep the role pictograms separate from the received emitter categories.
 FIREFIGHTING_ROLES = {
+    'water_bomber': {
+        'label': 'Water bomber / air tanker', 'tag': 'BOMBER', 'symbol': 'small',
+        'fill': '#ff702e', 'stroke': '#702400',
+        'description': 'Possible fixed-wing water or retardant drop aircraft. Not confirmation of dispatch.',
+    },
     'air_observer': {
         'label': 'Air Observers', 'tag': 'AIR OBSERVER', 'symbol': 'light',
         'fill': '#f97316', 'stroke': '#7c2d12',
@@ -64,17 +69,27 @@ FIREFIGHTING_ROLES = {
 }
 
 
+SERVICE_ROLES = {
+    'medical': ('Air ambulance', 'MEDICAL', '#4ddacf'),
+    'rescue': ('Search and rescue', 'RESCUE', '#facc15'),
+    'police': ('Police aviation', 'POLICE', '#60a5fa'),
+    'response': ('Other emergency services', 'RESPONSE', '#c4b5fd'),
+}
+
+
 def firefighting_role(row: dict[str, object]) -> str | None:
     """Return a recognised display role or match a ResponseWatchSA callsign convention."""
     supplied = row.get('firefighting_role')
     if isinstance(supplied, str) and supplied in FIREFIGHTING_ROLES:
         return supplied
     callsign = str(row.get('callsign') or '').strip().upper()
-    if 'HELITAK' in callsign or callsign.startswith('HTK'):
+    if re.fullmatch(r'(?:BOMBER|BMB|BMBR|BMR|TANKER)[ -]?[0-9]{1,3}', callsign):
+        return 'water_bomber'
+    if re.fullmatch(r'(?:HELITAK|HTK|HELITACK)[ -]?[0-9]{0,4}', callsign):
         return 'helitak'
     if 'FIREBIRD' in callsign or re.fullmatch(r'FB[0-9]{1,3}', callsign):
         return 'firebird'
-    if 'FIRESPOT' in callsign or 'SPOTTER' in callsign or callsign.startswith('FSP'):
+    if 'FIRESPOT' in callsign or 'SPOTTER' in callsign or re.fullmatch(r'FSP[0-9]{1,4}', callsign):
         return 'firespotter'
     if 'BIRDDOG' in callsign or re.fullmatch(r'BD[0-9]{1,3}', callsign):
         return 'birddog'
