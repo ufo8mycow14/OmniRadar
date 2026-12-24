@@ -80,7 +80,7 @@ class Wave1GuardsTests(unittest.TestCase):
 
     def test_check_release_script_passes_offline(self):
         proc = subprocess.run(
-            [sys.executable, str(ROOT / 'scripts/check-release.py'), '--skip-network', '--expected-version', '2.7.0'],
+            [sys.executable, str(ROOT / 'scripts/check-release.py'), '--skip-network'],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)

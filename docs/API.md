@@ -1,4 +1,4 @@
-# OmniRadar local API · 2.7.2
+# OmniRadar local API · 2.8.0
 
 The native UI calls `Controller.execute` directly. The optional headless server exposes the same operations on `127.0.0.1`. This is a local application interface, not a public tracking service. Use the port and bearer token for the running session only. Never put a token in a query string, diagnostic log or shared file. Do not forward the listener to another host. A token can control radios, reveal private data and shut down the process.
 
@@ -79,6 +79,8 @@ Each path below is relative to the session origin. `{icao}` is a six-character h
 | GET | `/api/export/pi24` | Download compatible INI export. |
 | GET | `/api/logs` | Local log snapshot. |
 | GET | `/api/diagnostics` | Diagnostic download. Review before sharing. |
+| GET | `/api/provider-health` | Unified read-only aviation/marine provider health, single-SDR Airframes note and session USB error `433` count. |
+| GET | `/api/community-feeds` | Opt-in open community ADS-B Beast relay preset metadata (all disabled by default). |
 | POST | `/api/shutdown` | Request normal shutdown of the session owner. |
 
 ## Aviation request policy

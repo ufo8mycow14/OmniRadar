@@ -453,7 +453,10 @@ class Receiver:
         if self.settings.value.get('receiver') in ('iq-file', 'practice'):
             return
         if self._airframes_service is not None:
-            self._airframes_service.marine.request(automatic=True)
+            try:
+                self._airframes_service.marine.request(automatic=True)
+            except ConfigError as error:
+                self.log.add('app', str(error))
         with self._api_data_lock:
             service = self._api_data
         if service is not None:
@@ -676,7 +679,10 @@ class Receiver:
         if process and process.poll() is None:
             process.terminate()
             try: process.wait(4)
-            except subprocess.TimeoutExpired: process.kill(); process.wait(2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                try: process.wait(2)
+                except subprocess.TimeoutExpired: pass
         thread = self.thread
         if thread and thread.ident is not None and thread is not threading.current_thread(): thread.join(10)
         if thread and thread.is_alive():
@@ -1559,7 +1565,10 @@ class Feeder:
         p = self.process
         if p and (platform.system() == 'Linux' or p.poll() is None):
             terminate_process_tree(p)
-        if self.thread and self.thread is not threading.current_thread(): self.thread.join(5)
+        if self.thread and self.thread is not threading.current_thread():
+            self.thread.join(5)
+            if self.thread.is_alive():
+                return
         self.process = None; self.state = 'stopped'
         path = self.root/'etc/fr24feed.ini'
         path.unlink(missing_ok=True)

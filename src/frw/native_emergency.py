@@ -1,18 +1,21 @@
 """Worldwide response aircraft monitor. Never writes to the receiver or its feeds."""
 from __future__ import annotations
 
+from pathlib import Path
 import time
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
                                QLabel, QPlainTextEdit, QPushButton, QTabWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .activity import quiet_now
 from .aircraft_symbols import FIREFIGHTING_ROLES, SERVICE_ROLES
 from .display import emergency_text
-from .emergency_aviation import FILTERS, Row, classify, matches_service, registry, supplements, tail
+from .emergency_aviation import (
+    FILTERS, Row, classify, matches_service, parse_register_csv_or_json, registry, supplements, tail,
+)
 from .native_map import _position
 
 if TYPE_CHECKING:
@@ -99,9 +102,14 @@ class EmergencyMonitor(QDialog):
         editing.addWidget(self.editor)
         self.feedback = QLabel()
         editing.addWidget(self.feedback)
+        register_actions = QHBoxLayout()
+        import_btn = QPushButton('Import CSV/JSON…')
+        import_btn.clicked.connect(self.import_registry)
+        register_actions.addWidget(import_btn)
         save = QPushButton('Save local register')
         save.clicked.connect(self.save_registry)
-        editing.addWidget(save)
+        register_actions.addWidget(save)
+        editing.addLayout(register_actions)
         self.editor.setPlainText(str(window._ui_settings.value('emergency/register', '') or ''))
         try:
             self.fleet = registry(self.editor.toPlainText())
@@ -120,6 +128,21 @@ class EmergencyMonitor(QDialog):
         footer.addWidget(close)
         self.mode.currentIndexChanged.connect(window._refresh_airspace)
         self.external.toggled.connect(window._refresh_airspace)
+
+    def import_registry(self, path: str | Path | None = None) -> None:
+        selected = str(path) if path else QFileDialog.getOpenFileName(
+            self, 'Import emergency aircraft register', '', 'CSV or JSON (*.csv *.json *.txt);;All files (*)'
+        )[0]
+        if not selected:
+            return
+        try:
+            text = Path(selected).read_text(encoding='utf-8-sig')
+            imported = parse_register_csv_or_json(text)
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            self.feedback.setText(f'Import failed: {error}')
+            return
+        self.editor.setPlainText('\n'.join(f'{key},{role}' for key, role in imported.items()))
+        self.save_registry()
 
     def save_registry(self) -> None:
         try:

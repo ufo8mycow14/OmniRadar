@@ -39,6 +39,42 @@ def registry(text: str) -> dict[str, str]:
     return result
 
 
+def parse_register_csv_or_json(text: str) -> dict[str, str]:
+    """Import a verified emergency aircraft register from CSV lines or JSON."""
+    raw = text.strip()
+    if not raw:
+        return {}
+    if raw.startswith(('{', '[')):
+        import json
+        parsed = json.loads(raw)
+        lines: list[str] = []
+        if isinstance(parsed, dict):
+            for key, role in parsed.items():
+                if not isinstance(key, str) or not isinstance(role, str):
+                    raise ValueError('JSON register entries must map identifier strings to role strings.')
+                lines.append(f'{key},{role}')
+        elif isinstance(parsed, list):
+            for entry in parsed:
+                if not isinstance(entry, dict):
+                    raise ValueError('JSON register array items must be objects.')
+                ident = entry.get('icao') or entry.get('registration') or entry.get('id')
+                role = entry.get('role')
+                if isinstance(entry.get('icao'), str) and not entry['icao'].upper().startswith('ICAO:'):
+                    ident = 'ICAO:' + entry['icao']
+                if not isinstance(ident, str) or not isinstance(role, str):
+                    raise ValueError('Each JSON register entry requires icao/registration and role.')
+                lines.append(f'{ident},{role}')
+        else:
+            raise ValueError('JSON register must be an object or array.')
+        return registry('\n'.join(lines))
+    cleaned_lines = []
+    for line in raw.splitlines():
+        if line.strip().lower().startswith(('id,role', 'icao,role', 'registration,role')):
+            continue
+        cleaned_lines.append(line)
+    return registry('\n'.join(cleaned_lines))
+
+
 def tail(row: Row) -> str:
     if row.get('registration_conflict'):
         return ''

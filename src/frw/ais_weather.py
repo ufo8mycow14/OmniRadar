@@ -125,7 +125,9 @@ def weather_summary(weather: dict[str, Any]) -> str:
     for key, label, unit in (('wind_knots', 'Wind', 'kt'), ('gust_knots', 'Gust', 'kt'),
                              ('wave_metres', 'Waves', 'm'), ('current_knots', 'Current', 'kt'),
                              ('level_metres', 'Level', 'm'), ('visibility_nm', 'Visibility', 'NM'),
-                             ('air_celsius', 'Air', '°C'), ('water_celsius', 'Water', '°C')):
+                             ('air_celsius', 'Air', '°C'), ('water_celsius', 'Water', '°C'),
+                             ('pressure_hpa', 'Pressure', 'hPa'), ('humidity_percent', 'Humidity', '%'),
+                             ('swell_metres', 'Swell', 'm')):
         if key in weather:
             limit = '≥' if key in weather.get('lower_bounds', []) else ''
             if key == 'visibility_nm' and weather.get('visibility_exceeded'):

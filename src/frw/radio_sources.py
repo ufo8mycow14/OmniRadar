@@ -66,9 +66,9 @@ _PUBLIC_FIELDS = _SHARE_FIELDS + ("id", "profile_id", "flight", "source",
                                   "raw_message_text")
 AIRCRAFT_FEEDS = frozenset(("acars", "vdl2", "hfdl", "aero", "aero_c", "iridium"))
 _SHARE_PROTOCOLS = AIRCRAFT_FEEDS | {"ais"}
-_FORBIDDEN_MARKERS = frozenset(("credential", "password", "passwd", "secret", "token",
-                                "authorization", "api_key", "apikey", "voice", "audio",
-                                "pcm", "debug", "playback", "recorded", "synthetic", "practice"))
+_FORBIDDEN_SUBSTRINGS = frozenset(("credential", "password", "passwd", "secret", "token",
+                                  "authorization", "api_key", "apikey"))
+_FORBIDDEN_TOKENS = frozenset(("voice", "audio", "pcm", "debug", "playback", "recorded", "synthetic", "practice"))
 _DEVICE_KEY = re.compile(r"rtl:[0-9a-f]{64}\Z")
 _STATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 
@@ -110,7 +110,9 @@ def _non_live_payload(payload: object) -> bool:
         if isinstance(value, dict):
             for key, item in value.items():
                 normalized = re.sub(r"[^a-z0-9]+", "_", str(key).casefold()).strip("_")
-                if any(marker in normalized for marker in _FORBIDDEN_MARKERS):
+                tokens = set(normalized.split("_"))
+                if (any(marker in normalized for marker in _FORBIDDEN_SUBSTRINGS)
+                        or (tokens & _FORBIDDEN_TOKENS and normalized != "recorded_at")):
                     return True
                 if inspect(item, depth + 1):
                     return True
@@ -471,6 +473,7 @@ class RadioSources:
         self._workers: dict[str, _ProfileWorker] = {}
         self._events: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
         self._marine_events: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
+        self._sonde_events: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
         self._marine_weather: tuple[float, str, dict[str, str]] | None = None
         self._identities: OrderedDict[str, Record] = OrderedDict()
         self._selection_revision = 0
@@ -756,7 +759,9 @@ class RadioSources:
             return result
     def marine_snapshot(self) -> list[Record]:
         with self._lock:
-            return [copy.deepcopy(value) for value in self._marine_events]
+            combined = [*self._marine_events, *self._sonde_events]
+            combined.sort(key=lambda item: float(item.get('received_at') or 0.0))
+            return [copy.deepcopy(value) for value in combined[-MAX_MESSAGES:]]
 
     def _record_ais_locked(self, report: Record, *, recent: bool) -> None:
         self._marine_events.append(copy.deepcopy(report))
@@ -916,7 +921,7 @@ class RadioSources:
             if not sonde:
                 return False
             with self._lock:
-                self._marine_events.append(sonde)
+                self._sonde_events.append(sonde)
                 self._selection_revision += 1
             self._share_event(profile, sonde, timestamp,
                               payload_override=sonde.get("decoder_data"))

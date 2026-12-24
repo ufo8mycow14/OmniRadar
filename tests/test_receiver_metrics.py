@@ -179,12 +179,14 @@ class ReceiverMetricTests(unittest.TestCase):
                 'df_counts': {'DF17': 2}, 'seconds': 5,
             }))
             conn = store.connect(config, prune=False)
-            row = conn.execute('SELECT * FROM quality_history').fetchone()
-            self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 6)
-            self.assertEqual(row['input_bytes'], 150)
-            self.assertEqual(row['byte_source'], 'TCP input bytes')
-            self.assertEqual(json.loads(row['df_counts_json']), {'DF17': 6, 'DF11': 1})
-            conn.close()
+            try:
+                row = conn.execute('SELECT * FROM quality_history').fetchone()
+                self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 7)
+                self.assertEqual(row['input_bytes'], 150)
+                self.assertEqual(row['byte_source'], 'TCP input bytes')
+                self.assertEqual(json.loads(row['df_counts_json']), {'DF17': 6, 'DF11': 1})
+            finally:
+                conn.close()
 
     def test_v5_coverage_migration_marks_old_site_as_unattributed(self):
         with tempfile.TemporaryDirectory(prefix='frw-metrics-v5-') as tmp:
@@ -203,7 +205,7 @@ class ReceiverMetricTests(unittest.TestCase):
             try:
                 row = conn.execute('SELECT station_key FROM coverage_volume').fetchone()
                 self.assertEqual(row['station_key'], 'legacy')
-                self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 6)
+                self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 7)
             finally:
                 conn.close()
 

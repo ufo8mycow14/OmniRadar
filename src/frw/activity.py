@@ -242,10 +242,11 @@ class HistoryStore:
         connection.row_factory = sqlite3.Row
         connection.execute('PRAGMA temp_store=MEMORY')
         version = connection.execute('PRAGMA user_version').fetchone()[0]
-        if version < 6:
+        if version < 7:
             if version < 2:
-                connection.execute('PRAGMA auto_vacuum=FULL')
-                connection.execute('PRAGMA journal_mode=DELETE')
+                connection.execute('PRAGMA auto_vacuum=INCREMENTAL')
+            connection.execute('PRAGMA journal_mode=WAL')
+            connection.execute('PRAGMA synchronous=NORMAL')
             connection.executescript(SCHEMA)
             with connection:
                 if version < 2:
@@ -267,7 +268,10 @@ class HistoryStore:
                     connection.execute('DROP TABLE coverage_volume')
                     connection.execute('ALTER TABLE coverage_volume_migrated RENAME TO coverage_volume')
                     connection.execute('CREATE INDEX coverage_volume_time ON coverage_volume(bucket,mode)')
-                connection.execute('PRAGMA user_version=6')
+                connection.execute('PRAGMA user_version=7')
+        else:
+            connection.execute('PRAGMA journal_mode=WAL')
+            connection.execute('PRAGMA synchronous=NORMAL')
         # Reserve half of the selected history budget for the rollback journal.
         # Each transaction is bounded and no disk-based VACUUM copy is created.
         pages = max(256, (config['storage_mb'] * 1024 * 1024 // 2 - 524288) // 4096)
@@ -279,6 +283,23 @@ class HistoryStore:
             self._last_pages = pages
         connection.execute(f'PRAGMA max_page_count={pages}')
         return connection
+
+    def backup_to(self, destination: Path | str) -> Path:
+        """Create a consistent SQLite backup safe while WAL readers/writers are active."""
+        target = Path(destination)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = target.with_name(f'.{target.name}.{uuid.uuid4().hex}.tmp')
+        with self.lock:
+            src = sqlite3.connect(self.path, timeout=5)
+            dst = sqlite3.connect(temp)
+            try:
+                src.backup(dst)
+                dst.commit()
+            finally:
+                dst.close()
+                src.close()
+            temp.replace(target)
+        return target
 
     @staticmethod
     def prune(connection: sqlite3.Connection, config: Record, timestamp: float,
@@ -292,6 +313,10 @@ class HistoryStore:
                 connection.execute(f'DELETE FROM {table} WHERE {field} < ?', (stamp,))
             connection.commit()
         remove_before(cutoff)
+        try:
+            connection.execute('PRAGMA incremental_vacuum(64)')
+        except sqlite3.Error:
+            pass
         if target_pages is None:
             return
         # Prune oldest slices until the database fits, preserving the newest data.
@@ -927,7 +952,8 @@ class ActivityService:
         try:
             self.queue.put_nowait((timestamp, self.mode, observation))
         except queue.Full:
-            self.dropped += 1
+            with self.lock:
+                self.dropped += 1
 
     def _run(self) -> None:
         while not self.stop_event.is_set() or not self.queue.empty():
@@ -987,8 +1013,9 @@ class ActivityService:
                                  station_altitude_ft=self.station_altitude_ft)
                 self.error = ''
             except (OSError, sqlite3.Error):
-                self.dropped += len(batch)
-                self.error = 'History storage unavailable or full. Reception continues; check disk space and retention settings.'
+                with self.lock:
+                    self.dropped += len(batch)
+                    self.error = 'History storage unavailable or full. Reception continues; check disk space and retention settings.'
             with self.lock:
                 self.events.extend(events)
             for event in events:
@@ -997,8 +1024,9 @@ class ActivityService:
                 try:
                     self.deliveries.put_nowait((event, config))
                 except queue.Full:
-                    self.delivery_dropped += 1
-                    event['delivery'] = 'Delivery queue full; saved in app'
+                    with self.lock:
+                        self.delivery_dropped += 1
+                        event['delivery'] = 'Delivery queue full; saved in app'
 
     def _deliver(self) -> None:
         while not self.stop_event.is_set():

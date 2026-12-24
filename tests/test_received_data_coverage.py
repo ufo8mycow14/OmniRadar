@@ -202,7 +202,7 @@ class ReceivedDataBackendTests(unittest.TestCase):
             store.write(obs, [], config, (-34.92, 138.60), runtime=(now, 'live', 48, 5, 10.0), quality=(now, 'live', quality_delta))
 
             with closing(sqlite3.connect(db_path)) as conn:
-                self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 6)
+                self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 7)
                 self.assertEqual(conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
 
             report = store.report(config, hours=24, mode='live', now=now + 30)

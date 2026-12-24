@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, parse_qs
 from .airport_paths import classify_live_flow, extract_airport_paths, load_airport_catalog
 from .aircraft_photos import lookup_aircraft_photos
 from .aircraft_symbols import aircraft_key, aircraft_symbol, firefighting_role
+from .community_feeds import COMMUNITY_ADSB_PRESETS
 from .config import ConfigError, validate
 from .conflicts import ConflictAlert, evaluate_conflicts
 from .display import is_emergency
@@ -20,6 +21,7 @@ from .flarm import list_devices as list_flarm_devices
 from .migration import import_ini, export_ini, export_pi24_profile
 from .planefinder_registration import RegistrationError, create_share_code, registration_draft
 from .planefinder import RegistrationPersistenceError
+from .provider_health import build_provider_health
 from .runtime import HIDDEN, Receiver, check_feeder_input, decoder_executable
 from .receiver_hardware import status_for_input
 from .reception import StationJournal, station_pulse
@@ -295,6 +297,10 @@ class Controller:
             return ControlResult(200, export_pi24_profile(self.settings.value), 'text/plain; charset=utf-8', 'fr24feed-pi24.ini')
         if path == '/api/diagnostics':
             return ControlResult(200, self.diagnostics(), 'application/zip', 'omniradar-diagnostics.zip')
+        if path == '/api/provider-health':
+            return ControlResult(200, build_provider_health(receiver.snapshot()))
+        if path == '/api/community-feeds':
+            return ControlResult(200, {'presets': list(COMMUNITY_ADSB_PRESETS)})
         if path == '/api/devices':
             return ControlResult(200, self.devices())
         return ControlResult(404, {'error': 'Not found.'})

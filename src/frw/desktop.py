@@ -631,6 +631,7 @@ class OmniRadarWindow(QMainWindow):
         menu = file_menu
         for title, callback, shortcut in [
             ('Export aircraft CSV…', self.export_aircraft, 'Ctrl+E'),
+            ('Portable profile export / import…', self.open_profile_bundle, ''),
             ('Exit', self.close, ''),
         ]:
             action = QAction(title, self)
@@ -643,6 +644,8 @@ class OmniRadarWindow(QMainWindow):
         menu = self.menuBar().addMenu('&Tools')
         menu.addAction('Find a tool…', self._find_tool).setShortcut(QKeySequence('Ctrl+K'))
         menu.addAction('Emergency aviation…', self.open_emergency)
+        menu.addAction('Provider health…', self.open_provider_health)
+        menu.addAction('Community feeds…', self.open_community_feeds)
         menu.addSeparator()
         menu.addAction('Station journal…', self._open_journal).setShortcut(QKeySequence('Ctrl+Shift+J'))
         pulse_action = menu.addAction('Station pulse…', self._open_pulse)
@@ -1235,6 +1238,30 @@ class OmniRadarWindow(QMainWindow):
         monitor.raise_()
         monitor.activateWindow()
         self._refresh_airspace()
+
+    def open_provider_health(self) -> None:
+        from .native_wave3 import ProviderHealthDialog
+        dialog = ProviderHealthDialog(self.receiver.snapshot, self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def open_community_feeds(self) -> None:
+        from .native_wave3 import CommunityFeedsDialog
+        dialog = CommunityFeedsDialog(self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def open_profile_bundle(self) -> None:
+        from .native_wave3 import ProfileBundleDialog
+        dialog = ProfileBundleDialog(Path(self.receiver.settings.directory), self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def _emergency_changed(self) -> None:
         mode = self.emergency_filter.currentData()
@@ -2004,6 +2031,9 @@ class OmniRadarWindow(QMainWindow):
             Tool('Map 3D', 'airspace altitude perspective tilt', partial(self._show_map_mode, 'map3d')),
             Tool('Find aircraft', 'callsign registration squawk icao table', self._find_aircraft),
             Tool('Emergency aviation', 'worldwide rescue firefighting bomber police medical airborne alerts', self.open_emergency),
+            Tool('Provider health', 'fr24 planefinder airframes quota usb 433 status', self.open_provider_health),
+            Tool('Community feeds', 'adsb lol fi airplanes live beast geojson aiscatcher', self.open_community_feeds),
+            Tool('Portable profile export import', 'backup migrate settings sqlite zip', self.open_profile_bundle),
             Tool('Aircraft symbol guide', 'key legend colour', self._open_symbol_guide),
             Tool('Aviation waypoints', 'reference navigation', self.open_waypoint_data),
             Tool('Airframes and radio sources', 'acars decoder', self.open_airframes_settings),

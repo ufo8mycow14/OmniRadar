@@ -1,5 +1,12 @@
 # Changes
 
+## 2.8.0 — Portable profiles, provider health, community feed presets and WAL history · 24 December 2026
+
+- **feat(storage):** Migrated `HistoryStore` to SQLite `WAL` mode, `synchronous=NORMAL`, `auto_vacuum=INCREMENTAL` (fresh DBs), `user_version=7`, incremental pruning (`incremental_vacuum(64)`), atomic `HistoryStore.backup_to()` via `Connection.backup()`, and locked drop/delivery counters.
+- **feat(ui,api):** Added **File → Portable profile export / import…** (excludes `.dpapi`/`.key`/`.pem` with `credentials-checklist.txt` and live SQLite backup), **Tools → Provider health…** / `GET /api/provider-health` (unified FR24/PF/Airframes status, single-SDR Airframes clarity and USB error `433` count), **Tools → Community feeds…** / `GET /api/community-feeds` (opt-in `adsb.lol`/`adsb.fi`/`airplanes.live` presets + `AIS-catcher` GeoJSON CLI hint validator), and **Import CSV/JSON…** in **Tools → Emergency aviation → Aircraft register**.
+- **feat(weather,reliability):** Enriched `ais_weather.weather_summary()` with pressure, humidity and swell (`\u00a0` units); isolated `_sonde_events` from `_marine_events` so sonde bursts cannot evict AIS messages; tightened forbidden-key matching to allow `recorded_at`; guarded `tick_api_data()` `ConfigError`, `kill()` `TimeoutExpired`, and `Feeder.stop()` `is_alive()`.
+- **ci(signing):** Added `.github/workflows/windows-release.yml` with a SignPath Foundation GPLv3 code-signing placeholder gated on repository enrollment secrets.
+
 ## 2.7.2 — Hardening, native decoder fixes, parity and Airframes release · 24 December 2026
 
 - Includes the 2.7.1 Airframes setup presets, shared API quota tracking and case-insensitive quoted/unquoted `RateLimit` header parsing.
