@@ -202,7 +202,7 @@ $provenance = [ordered]@{
     source_material = 'runtime/source/airframes-soapy-rtl/'
 }
 $provenancePath = Join-Path $workspace 'runtime/decoder/xng/soapy/provenance.json'
-$provenance | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $provenancePath -Encoding utf8
+[IO.File]::WriteAllText($provenancePath, (($provenance | ConvertTo-Json -Depth 8).Replace("`r`n", "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 
 $buildGuide = @'
 # Airframes SoapySDR and RTL-SDR source bundle
@@ -225,7 +225,7 @@ The current staging validation ran `xng devices` with `SOAPY_SDR_ROOT` pointing 
 Set `SOAPY_SDR_ROOT` to `runtime/decoder/xng/soapy/Library` and prepend `runtime/decoder/xng/soapy/Library/bin` to the child decoder's `PATH`. The RTL-SDR module is under `Library/lib/SoapySDR/modules0.8`. A compatible WinUSB driver and Microsoft Visual C++ 2015-2022 x64 runtime 14.44.35208 or newer are required. This source/runtime bundle does not install or change a USB driver or system-wide software.
 '@
 $buildGuidePath = Join-Path $sourceRoot 'BUILDING.md'
-Set-Content -LiteralPath $buildGuidePath -Value $buildGuide -Encoding utf8
+[IO.File]::WriteAllText($buildGuidePath, ($buildGuide.Replace("`r`n", "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 
 [pscustomobject]@{
     runtime_root = $decoderRoot

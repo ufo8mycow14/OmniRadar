@@ -30,16 +30,17 @@ _PROTOCOL_NAMES = {
 def _message_summary(row: Record, label: object) -> str:
     raw_text = row.get("_raw_text")
     if isinstance(label, str) and isinstance(raw_text, str):
+        stripped = raw_text.rstrip('\r\n')
         if label == "Q2":
-            match = _Q2_ETA.fullmatch(raw_text)
+            match = _Q2_ETA.fullmatch(stripped)
             if match and _valid_hhmm(match[1]):
                 return f"Estimated arrival at {match[3]} at {match[1][:2]}:{match[1][2:]} UTC."
         if label == "QF":
-            match = _QF_OFF_DESTINATION.fullmatch(raw_text)
+            match = _QF_OFF_DESTINATION.fullmatch(stripped)
             if match and _valid_hhmm(match[2]):
                 return (f"Airborne from {match[1]} at {match[2][:2]}:{match[2][2:]} UTC, "
                         f"destination {match[3]}.")
-    if label == "Q0" and not raw_text:
+    if label == "Q0" and (not raw_text or (isinstance(raw_text, str) and not raw_text.strip())):
         return "ACARS link test."
     fallback = row.get("text")
     if not raw_text and isinstance(fallback, str) and fallback:

@@ -126,24 +126,24 @@ def _direction(record: Mapping[str, Any]) -> str | None:
 
 
 def _position(record: Mapping[str, Any]) -> dict[str, float] | None:
-    position = record.get("position")
-    if not isinstance(position, Mapping) and isinstance(record.get("details"), Mapping):
+    candidates: list[Mapping[str, Any]] = []
+    if isinstance(record.get("position"), Mapping):
+        candidates.append(record["position"])
+    if isinstance(record.get("details"), Mapping):
         details = record["details"]
-        position = details.get("position")
-        if not isinstance(position, Mapping):
-            position = details
-    if isinstance(position, Mapping):
+        if isinstance(details.get("position"), Mapping):
+            candidates.append(details["position"])
+        candidates.append(details)
+    candidates.append(record)
+    for position in candidates:
         latitude = position.get("latitude", position.get("lat", position.get("latitude_deg")))
         longitude = position.get("longitude", position.get("lon", position.get("longitude_deg")))
-    else:
-        latitude = record.get("latitude", record.get("lat", record.get("latitude_deg")))
-        longitude = record.get("longitude", record.get("lon", record.get("longitude_deg")))
-    if (not isinstance(latitude, (int, float)) or isinstance(latitude, bool)
-            or not isinstance(longitude, (int, float)) or isinstance(longitude, bool)
-            or not math.isfinite(latitude) or not math.isfinite(longitude)
-            or not -90 <= latitude <= 90 or not -180 <= longitude <= 180):
-        return None
-    return {"latitude": float(latitude), "longitude": float(longitude)}
+        if (isinstance(latitude, (int, float)) and not isinstance(latitude, bool)
+                and isinstance(longitude, (int, float)) and not isinstance(longitude, bool)
+                and math.isfinite(latitude) and math.isfinite(longitude)
+                and -90 <= latitude <= 90 and -180 <= longitude <= 180):
+            return {"latitude": float(latitude), "longitude": float(longitude)}
+    return None
 
 
 _XNG_LOCAL_TITLES = {
@@ -406,8 +406,12 @@ def _native_display_fields(protocol: str, value: Mapping[str, Any]) -> dict[str,
         if isinstance(source, Mapping) and isinstance(destination, Mapping):
             if source.get("type") == "Aircraft" and destination.get("type") == "Ground station":
                 result["direction"] = "downlink"
+                if source.get("addr") is not None:
+                    result["icao"] = source.get("addr")
             elif source.get("type") == "Ground station" and destination.get("type") == "Aircraft":
                 result["direction"] = "uplink"
+                if destination.get("addr") is not None:
+                    result["icao"] = destination.get("addr")
     elif protocol == "hfdl":
         envelope = value.get("hfdl")
         stamp = timestamp_from(envelope)
@@ -450,14 +454,19 @@ def _native_display_fields(protocol: str, value: Mapping[str, Any]) -> dict[str,
         if isinstance(acars, Mapping):
             result.update({
                 "tail": acars.get("reg"), "flight": acars.get("flight"),
+                "msgno": acars.get("msg_num"),
                 "text": acars.get("msg_text"), "label": acars.get("label"),
                 "block_id": acars.get("blk_id"), "ack": acars.get("ack"),
             })
         if isinstance(source, Mapping) and isinstance(destination, Mapping):
             if source.get("type") == "Aircraft Earth Station" and destination.get("type") == "Ground Earth Station":
                 result["direction"] = "downlink"
+                if source.get("addr") is not None:
+                    result["icao"] = source.get("addr")
             elif source.get("type") == "Ground Earth Station" and destination.get("type") == "Aircraft Earth Station":
                 result["direction"] = "uplink"
+                if destination.get("addr") is not None:
+                    result["icao"] = destination.get("addr")
     return {key: item for key, item in result.items() if item is not None}
 
 

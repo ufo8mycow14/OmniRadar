@@ -50,6 +50,20 @@ class RadioSourceTests(unittest.TestCase):
     def make_sources(self, directory, **kwargs):
         return RadioSources(directory, decoder_catalog=_catalog, **kwargs)
 
+    def test_shared_aircraft_sources_require_supported_protocol_and_distinct_station_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = self.make_sources(directory)
+            for protocol in ('adsb', 'uat'):
+                with self.assertRaisesRegex(RadioSourceError, 'ADS-B or UAT'):
+                    manager.configure([_profile(protocol=protocol, share=True)])
+            for station in ('', '-station', 'station 1', 'K'):
+                with self.assertRaisesRegex(RadioSourceError, 'unique Airframes station'):
+                    manager.configure([_profile(station_id=station, share=True)])
+            with self.assertRaisesRegex(RadioSourceError, 'unique Airframes station'):
+                manager.configure([_profile(share=True), _profile(id='abcdef01-0002', protocol='vdl2',
+                                   station_id='STATION-1', port=30006, share=True)])
+            self.assertEqual(manager.settings()['profiles'], [])
+
     def test_profile_validation_is_bounded_and_credential_free(self):
         self.assertEqual(validate_profile(_profile())["protocol"], "acars")
         with self.assertRaises(RadioSourceError):

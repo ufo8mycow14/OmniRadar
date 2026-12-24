@@ -108,7 +108,13 @@ class Dispatcher(QObject):
                 value, error = result.data, None
             except Exception as exc:
                 value, error = None, exc
-            self.completed.emit(callback, value, error)
+            if not self.closed:
+                try:
+                    import shiboken6
+                    if shiboken6.isValid(self):
+                        self.completed.emit(callback, value, error)
+                except RuntimeError:
+                    pass
         if data is not None and path.startswith('/api/aircraft/') and path.endswith('/photo'):
             # Rapid selection changes must leave receiver status and flight details responsive.
             self.cancel_queued_photo()
@@ -1286,7 +1292,7 @@ class OmniRadarWindow(QMainWindow):
             if not workspace_saved:
                 self._workspace_first_layout = True
                 self.map_dock.show()
-                self.aircraft_dock.show()
+                self.aircraft_dock.hide()
                 self.acars_dock.show()
                 self.information_dock.hide()
                 self.details_dock.hide()
@@ -1323,11 +1329,12 @@ class OmniRadarWindow(QMainWindow):
             self._workspace_first_layout = False
             return
         available_height = max(480, self.height() - self.receiver_toolbar.height() - 100)
-        self.resizeDocks(
-            [self.map_dock, self.aircraft_dock],
-            [round(available_height * 0.66), round(available_height * 0.34)],
-            Qt.Orientation.Vertical,
-        )
+        if not self.aircraft_dock.isHidden():
+            self.resizeDocks(
+                [self.map_dock, self.aircraft_dock],
+                [round(available_height * 0.66), round(available_height * 0.34)],
+                Qt.Orientation.Vertical,
+            )
         available_width = max(760, self.width() - 360)
         self.resizeDocks(
             [self.map_dock, self.acars_dock],
@@ -2660,8 +2667,8 @@ class OmniRadarWindow(QMainWindow):
                     base_tip = conflict['summary'] + '\nEstimated from received data; not TCAS.'
                 elif role_spec:
                     style_tag = 'role:' + role
-                    bg_brush = QBrush(QColor(role_spec['fill']))
-                    fg_brush = QBrush(QColor(role_spec['stroke']))
+                    bg_brush = QBrush(QColor(role_spec.get('cell_bg', role_spec['fill'])))
+                    fg_brush = QBrush(QColor(role_spec.get('cell_fg', role_spec['stroke'])))
                     base_tip = f"{role_spec['label']} · {role_spec['tag']}. {role_spec['description']}"
                 else:
                     style_tag = ''
@@ -2698,8 +2705,8 @@ class OmniRadarWindow(QMainWindow):
                         else:
                             item.setBackground(brush_none)
                             item.setForeground(brush_none)
-                    tip = ('Great-circle distance from your antenna position.' if result and column == 7 else
-                           'Initial bearing from your antenna, in your chosen north reference (Display & units).' if result and column == 8 else
+                    tip = ('Great-circle distance from your antenna position.' if result and column == 9 else
+                           'Initial bearing from your antenna, in your chosen north reference (Display & units).' if result and column == 10 else
                            base_tip)
                     if role_spec and column == 3:
                         tip = (tip + '\n' if tip else '') + (
@@ -2938,7 +2945,8 @@ class OmniRadarWindow(QMainWindow):
                             value = row[key]
                             if isinstance(value, (list, tuple)):
                                 value = ', '.join(str(item) for item in value)
-                            if isinstance(value, str) and value.startswith(('=', '+', '-', '@')):
+                            if isinstance(value, str) and (value.startswith(('=', '+', '-', '@', '\t', '\r'))
+                                                          or value.lstrip(' \t\r\n').startswith(('=', '+', '-', '@'))):
                                 value = "'" + value
                             record[key] = value
                     if station and ('distance_nm' not in record or 'bearing_deg' not in record):

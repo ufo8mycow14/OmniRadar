@@ -805,7 +805,7 @@
       {
         "heading": "Internet and freshness",
         "paragraphs": [
-          "OpenStreetMap Road tiles and optional Esri World Imagery Aerial tiles require internet access and share a separate 64 MiB cache. Attribution stays visible in the bottom bar at the right. The tile provider sees map-area requests and your IP address, not your aircraft payload or sharing key.",
+          "OpenStreetMap Road tiles require internet access and use a bounded 64 MiB cache. Attribution stays visible in the bottom bar at the right. The tile provider sees map-area requests and your IP address, not your aircraft payload or sharing key.",
           "Range rings, the compass and aircraft positions work without map tiles. Dotted track lines are recent session observations, and Airport flight paths reflect locally recorded SQLite history only—never official ATC procedures or filed routes. Stale or missing positions are not current aircraft locations."
         ]
       },
@@ -2093,7 +2093,8 @@
       {
         "heading": "Open the settings",
         "steps": [
-          "In the desktop app, select Settings → Airframes and radio sources…. The dialog has Airframes, Radio sources and Decoded reports tabs. In the browser, use Settings → Data sharing → Airframes for sharing and lookups. Choose Settings → USB & radio decoders to edit sources.",
+          "In the desktop app, open Settings → Data sharing → Aviation → Airframes. The dialog has Airframes, Radio sources and Decoded reports tabs. In the browser, use Settings → Data sharing → Airframes for sharing and lookups. Choose Settings → USB & radio decoders to edit sources.",
+          "With a saved key, aircraft lookups and catalogue requests share one API allowance. The initial Free limits are 10 requests per minute, 100 per hour and 500 per day. OmniRadar counts requests in this session, uses quota information from Airframes responses and pauses requests at the limit. Cached results do not spend another request. Check the dashboard for total account usage.",
           "Sharing and aircraft lookup are separate options. New settings enable aircraft lookup by default; a saved lookup-off preference stays off. When lookup is enabled, selecting a live locally received aircraft requests Airframes data for its exact ICAO address. This happens on selection, not as a background sweep, and local reception continues to update while the request runs.",
           "If a request fails, use Look up aircraft information / Retry in the selected aircraft details or select that aircraft again. Results for an aircraft encounter or callsign that changes while the request is running are discarded. A flight match requires the exact Airframes aircraft record, the locally received callsign and a recent timestamp. Available details can include flight number, airline when returned, origin/destination, and departure/arrival times labelled actual, estimated or scheduled. The application discards message bodies and remote positions; local decoded observations remain a separate view.",
           "A read-only account key is optional and only available if Airframes grants API-key access to your account; this app does not issue keys. Some requests may work without a saved key, but endpoint access, account eligibility and quotas are controlled by Airframes. On Windows a saved key is protected with Windows credential protection; the web panel does not return it. The on-demand browser allowlist and bounds are documented in docs/AIRFRAMES-CATALOG.md. The optional ACARS decoder query sends the supplied label and text to Airframes.",
@@ -2103,6 +2104,8 @@
       {
         "heading": "Share a supported feed",
         "steps": [
+          "Select Add VDL2 or Add ACARS. You can save the disabled preset without assigning a radio. Under Radio sources, scan for a free VHF receiver, edit the preset and select its stable USB identity or unique serial. Do not reuse a receiver assigned to ADS-B or another application. Alternatively, connect an independent live decoder. Check the channel preset for your area and enable the source.",
+          "The Airframes tab distinguishes configuration, receiver connection and local reception. A managed USB decoder (xng) sends directly; the external input upload counters do not count those transmissions. Do not forward the same data twice.",
           "Choose a unique station ID for each shared profile and enable Airframes sharing globally and for that profile. Start the source and wait for its first live report; Airframes creates the station from that report. Open Claim this station at https://app.airframes.io/myip from the same public internet address the feeder uses. Check station credit in your Airframes account; a local sent count cannot confirm Airframes credited the data.",
           "Documented Airframes destination routes supported by the app include ACARS JSON/UDP 5550; VDL2 JSON/UDP 5552 or JSON-lines/TCP 5553 for dumpvdl2 and JSON/UDP 5555 for vdlm2dec; HFDL JSON/TCP or UDP 5556; Inmarsat Aero L JSON/UDP 5571 and Aero C JSON/UDP 5561; aviation-only Iridium ACARS JSON-lines/TCP 5590; AIS JSON/HTTP 5599; received !AIVDM NMEA/UDP 5597 (own-vessel !AIVDO and GPS stay local); and Airframes-format radiosonde JSON/UDP 5573. Iridium is available in this app as an external aviation ACARS TCP input.",
           "AIS HTTP posts may set a stationid. Raw AIS NMEA has no station field and Airframes derives station attribution from the public IP address. Use HTTP if you need a custom station ID.",

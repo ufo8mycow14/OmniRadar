@@ -7,7 +7,7 @@ import os
 import shutil
 from pathlib import Path
 
-FULL_XNG_WINDOWS_VERSIONS = ('0.19.0', '0.19.1', '0.20.0', '0.20.1', '0.21.0', '0.21.1', '0.22.0', '0.22.1', '0.22.2', '1.0.0', '1.1.0', '2.0.0', '2.1.0', '2.2.0', '2.2.1', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.3.4', '2.3.5', '2.3.6', '2.3.7', '2.4.0', '2.4.1', '2.5.0', '2.5.1', '2.6.0', '2.7.0')
+FULL_XNG_WINDOWS_VERSIONS = ('0.19.0', '0.19.1', '0.20.0', '0.20.1', '0.21.0', '0.21.1', '0.22.0', '0.22.1', '0.22.2', '1.0.0', '1.1.0', '2.0.0', '2.1.0', '2.2.0', '2.2.1', '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.3.4', '2.3.5', '2.3.6', '2.3.7', '2.4.0', '2.4.1', '2.5.0', '2.5.1', '2.6.0', '2.7.0', '2.7.1', '2.7.2')
 FLARM_WINDOWS_VERSIONS = ('0.16.0', '0.17.0', '0.18.0', '0.18.1', *FULL_XNG_WINDOWS_VERSIONS)
 XNG_VERSION = '0.35.1'
 XNG_ARCHIVE_SHA256 = 'f1fe72a75e13fe606bb387d4c033ecb73a09e27784763dd674251f25c3fff35c'
@@ -50,11 +50,11 @@ XNG_SOAPY_PACKAGE_DIRS = {
 STABLE_MODULE_VERSION = '1.0.0'
 STABLE_MODULE_COMPONENT = 'frw-soapy-rtlsdr-stable-win-x64'
 STABLE_MODULE_RELATIVE = 'decoder/xng/soapy/Library/lib/SoapySDR/modules0.8/rtlsdrStableSupport.dll'
-STABLE_MODULE_SHA256 = '6209ddb75a37851602b7b80866bd5d0e51f4f6175bf0d408936cc39889c17645'
+STABLE_MODULE_SHA256 = 'dcfdf94307d5777cdcc3ef67cc0fd2b98813c8a7cadc297dec9229aff873860c'
 STABLE_SOURCE_ROOT = 'source/airframes-stable-rtlsdr'
 STABLE_PROJECT_SOURCE_FILES = {
-    'build_stable_soapy_rtlsdr.ps1': '059c2c179b830fde89b8f802f82eb2928fe40a75a37bb4b9da696890b2d685a2',
-    'soapy-stable-registration.cpp': '4273879b7d70f10cb19753c547dbcee2e630bfd0c8b398d3df538795f25892cc',
+    'build_stable_soapy_rtlsdr.ps1': 'acc825823743d7e8930620b183da025d0df74db260ef47765d6a7fce71c69a6e',
+    'soapy-stable-registration.cpp': 'd9a65dfdd62a6a2cde4ede0a351b3dbc0b25bd132dc08500fedd192a15899d6d',
     'soapy-stable-identity.h': '2e6b4e22f3d159bfd489e67b6aaf4414b36f4cd20bea598dbca1a6b7635e4fa8',
     'soapy-stable-identity.c': '5e0e6af6b210323a2d8802e8e8f64759f3cd2afd99d893e7230d9fd0d6fbc18a',
     'soapy-stable-identity.inc': '0a9bcfa4dd74666d92ab88502d35b78e15cf2b3f26d5a788bd2c090fc49c1f2d',

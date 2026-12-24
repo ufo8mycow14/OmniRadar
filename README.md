@@ -10,7 +10,7 @@ Follow aircraft and vessels **at the same time, on the same map**. Connect an RT
 
 *Demo data, real desktop interface.* The yellow labels show flight altitude and speed. The blue symbols are ships. The selected ferry’s details appear on the right. Traffic, callsigns, identifiers and readings in these examples are fictional. Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
-> **Current release:** **OmniRadar 2.7.0** — [Download Windows x64 installer (.exe)](#download-for-windows) · [Run from source](#try-the-source-application) · [Changelog](CHANGELOG.md)
+> **Current release:** **OmniRadar 2.7.2** — [Download Windows x64 installer (.exe)](#download-for-windows) · [Run from source](#try-the-source-application) · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
@@ -66,9 +66,9 @@ Linux uses the equivalent virtual-environment commands with `python3` and `.venv
 
 ## Download for Windows
 
-[Download OmniRadar 2.7.0 — Windows x64 installer (.exe)](https://github.com/ufo8mycow14/OmniRadar/releases/download/v2.7.0/OmniRadar-2.7.0-Windows-x64-Setup.exe)
+[Download OmniRadar 2.7.2 — Windows x64 installer (.exe)](https://github.com/ufo8mycow14/OmniRadar/releases/download/v2.7.2/OmniRadar-2.7.2-Windows-x64-Setup.exe)
 
-[All release files and checksums](https://github.com/ufo8mycow14/OmniRadar/releases/tag/v2.7.0) · [Installation guide](docs/RELEASE.md)
+[All release files and checksums](https://github.com/ufo8mycow14/OmniRadar/releases/tag/v2.7.2) · [Installation guide](docs/RELEASE.md)
 
 Download the installer, run it, then open **OmniRadar** from the Start menu. Python and a browser are not required. Setup includes the app, combined ATC Radar / Marine Radar / Map 3D views, emergency aircraft filters, offline help and offline USB driver components. To share aircraft reception with Flightradar24, select **Install optional Flightradar24 sharing** during setup; that component downloads directly from its vendor and requires internet access. You can also add it by running setup again later.
 

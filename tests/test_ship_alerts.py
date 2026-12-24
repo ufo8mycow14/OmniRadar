@@ -51,7 +51,7 @@ class ShipAlertTests(unittest.TestCase):
         alert, = self.events()
         self.assertEqual(alert['rule'], 'Weather')
         self.assertIn('Wind 19.44 kt', alert['body'])
-        self.assertIn('Waves 2.5 m', self.service.sources.shipping()['weather_card']['summary'])
+        self.assertIn('Waves 2.5\u00a0m', self.service.sources.shipping()['weather_card']['summary'])
 
     def test_uncertain_speed_does_not_rearm_a_faster_watch(self):
         self.configure(enabled=True, speed_knots=70, cooldown=30)

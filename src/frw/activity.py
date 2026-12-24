@@ -10,20 +10,24 @@ import datetime as dt
 import email.message
 import hashlib
 from http.client import HTTPMessage
+import ipaddress
 import json
 import math
 import queue
 import smtplib
+import socket
 import sqlite3
 import ssl
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
 from typing import IO, Any, Callable, Iterable
 from . import __version__
 from .aircraft import distance_nm
+from .config import ConfigError
 from .features import FeatureSettings, matches, validate_endpoint
 
 Record = dict[str, Any]
@@ -780,6 +784,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
                          headers: HTTPMessage, new_url: str) -> None:
         return None
 
+def _check_public_endpoint(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or '').strip().rstrip('.')
+    if not host:
+        raise ConfigError('Webhook host is missing.')
+    port = parsed.port or 443
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not infos:
+        raise OSError('Webhook host did not resolve.')
+    for info in infos:
+        address = ipaddress.ip_address(str(info[4][0]).split('%', 1)[0])
+        if not address.is_global or address.is_multicast or address.is_reserved:
+            raise ConfigError('Webhook host must resolve only to public unicast addresses.')
+
+
 def deliver_event(event: Record, config: Record, secrets: dict[str, str]) -> str:
     """Explicit opt-in channels. Verified TLS, timeouts, no redirects or retries."""
     results = []
@@ -815,6 +834,7 @@ def deliver_event(event: Record, config: Record, secrets: dict[str, str]) -> str
         else:
             try:
                 url = validate_endpoint(secrets.get('webhook_url', ''))
+                _check_public_endpoint(url)
                 headers = {'User-Agent': f'OmniRadar-Community/{__version__}'}
                 if secrets.get('webhook_token'):
                     headers['Authorization'] = 'Bearer ' + secrets['webhook_token']

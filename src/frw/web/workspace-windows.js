@@ -48,10 +48,13 @@
   }
   function geometryFor(id) {
     const saved = readState().geometry?.[id] || {};
-    const width = Number.isFinite(saved.width) ? Math.max(440, saved.width) : 1080;
-    const height = Number.isFinite(saved.height) ? Math.max(360, saved.height) : 820;
-    const left = Number.isFinite(saved.left) ? saved.left : Math.max(0, (screen.availWidth - width) / 2);
-    const top = Number.isFinite(saved.top) ? saved.top : Math.max(0, (screen.availHeight - height) / 2);
+    const width = Number.isFinite(saved.width) ? Math.max(440, Math.min(saved.width, Math.max(440, screen.availWidth || 1080))) : 1080;
+    const height = Number.isFinite(saved.height) ? Math.max(360, Math.min(saved.height, Math.max(360, screen.availHeight || 820))) : 820;
+    const minLeft = screen.isExtended ? -Math.max(screen.availWidth || 1920, 4096) : 0;
+    const maxLeft = Math.max(minLeft, (screen.availWidth || 1920) - 120);
+    const maxTop = Math.max(0, (screen.availHeight || 1080) - 80);
+    const left = Number.isFinite(saved.left) ? Math.min(maxLeft, Math.max(minLeft, saved.left)) : Math.max(0, (screen.availWidth - width) / 2);
+    const top = Number.isFinite(saved.top) ? Math.min(maxTop, Math.max(0, saved.top)) : Math.max(0, (screen.availHeight - height) / 2);
     return {left, top, width, height};
   }
   function rememberGeometry(id, win) {

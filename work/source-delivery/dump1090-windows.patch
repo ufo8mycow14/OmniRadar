@@ -1,57 +1,175 @@
 --- a/src/convert.c
 +++ b/src/convert.c
-@@ -16,7 +16,8 @@
+@@ -10,12 +10,20 @@
+ #define ASSERT_LUT8()  assert (Modes.mag_lut); \
+                        assert (Modes.mag_lut_size >= (128 * 128))
+ 
++static inline uint16_t read_u16_iq (const uint8_t *p)
++{
++  uint16_t value;
++  memcpy (&value, p, sizeof(value));
++  return value;
++}
++
+ static void convert_uc8_nodc_nopower (const void    *iq_data,
+                                       uint16_t      *mag_data,
+                                       unsigned       nsamples,
                                        convert_state *state,
                                        double        *out_power)
  {
--  const uint8_t *in = iq_data;
 +  /* One LUT index is a complete little-endian I/Q byte pair. */
-+  const uint16_t *in = iq_data;
+   const uint8_t *in = iq_data;
    unsigned       i;
  
-   MODES_NOTUSED (state);
-@@ -49,7 +50,8 @@
+@@ -26,18 +34,20 @@
+    */
+   for (i = 0; i < (nsamples >> 3); i++)
+   {
+-    *mag_data++ = Modes.mag_lut [*in++];
+-    *mag_data++ = Modes.mag_lut [*in++];
+-    *mag_data++ = Modes.mag_lut [*in++];
+-    *mag_data++ = Modes.mag_lut [*in++];
+-    *mag_data++ = Modes.mag_lut [*in++];
+-    *mag_data++ = Modes.mag_lut [*in++];
+-    *mag_data++ = Modes.mag_lut [*in++];
+-    *mag_data++ = Modes.mag_lut [*in++];
++    *mag_data++ = Modes.mag_lut [read_u16_iq(in)];      in += 2;
++    *mag_data++ = Modes.mag_lut [read_u16_iq(in)];      in += 2;
++    *mag_data++ = Modes.mag_lut [read_u16_iq(in)];      in += 2;
++    *mag_data++ = Modes.mag_lut [read_u16_iq(in)];      in += 2;
++    *mag_data++ = Modes.mag_lut [read_u16_iq(in)];      in += 2;
++    *mag_data++ = Modes.mag_lut [read_u16_iq(in)];      in += 2;
++    *mag_data++ = Modes.mag_lut [read_u16_iq(in)];      in += 2;
++    *mag_data++ = Modes.mag_lut [read_u16_iq(in)];      in += 2;
+   }
+ 
+   for (i = 0; i < (nsamples & 7); i++)
+-      *mag_data++ = Modes.mag_lut [*in++];
++  {
++      *mag_data++ = Modes.mag_lut [read_u16_iq(in)];    in += 2;
++  }
+ 
+   if (out_power)
+      *out_power = 0.0;  /* not measured */
+@@ -49,6 +59,7 @@
                                      convert_state *state,
                                      double        *out_power)
  {
--  const uint8_t *in = iq_data;
 +  /* One LUT index is a complete little-endian I/Q byte pair. */
-+  const uint16_t *in = iq_data;
+   const uint8_t *in = iq_data;
    unsigned       i;
    uint64_t       power = 0;
-   uint16_t       mag;
+@@ -62,42 +73,42 @@
+    */
+   for (i = 0; i < (nsamples >> 3); i++)
+   {
+-    mag = Modes.mag_lut [*in++];
+-    *mag_data++ = mag;
+-    power += (uint32_t)mag * (uint32_t)mag;
+-
+-    mag = Modes.mag_lut [*in++];
+-    *mag_data++ = mag;
+-    power += (uint32_t)mag * (uint32_t)mag;
+-
+-    mag = Modes.mag_lut [*in++];
+-    *mag_data++ = mag;
+-    power += (uint32_t)mag * (uint32_t)mag;
+-
+-    mag = Modes.mag_lut [*in++];
+-    *mag_data++ = mag;
+-    power += (uint32_t)mag * (uint32_t)mag;
+-
+-    mag = Modes.mag_lut [*in++];
+-    *mag_data++ = mag;
+-    power += (uint32_t)mag * (uint32_t)mag;
+-
+-    mag = Modes.mag_lut [*in++];
+-    *mag_data++ = mag;
+-    power += (uint32_t)mag * (uint32_t)mag;
+-
+-    mag = Modes.mag_lut [*in++];
+-    *mag_data++ = mag;
+-    power += (uint32_t)mag * (uint32_t)mag;
+-
+-    mag = Modes.mag_lut [*in++];
++    mag = Modes.mag_lut [read_u16_iq(in)]; in += 2;
++    *mag_data++ = mag;
++    power += (uint32_t)mag * (uint32_t)mag;
++
++    mag = Modes.mag_lut [read_u16_iq(in)]; in += 2;
++    *mag_data++ = mag;
++    power += (uint32_t)mag * (uint32_t)mag;
++
++    mag = Modes.mag_lut [read_u16_iq(in)]; in += 2;
++    *mag_data++ = mag;
++    power += (uint32_t)mag * (uint32_t)mag;
++
++    mag = Modes.mag_lut [read_u16_iq(in)]; in += 2;
++    *mag_data++ = mag;
++    power += (uint32_t)mag * (uint32_t)mag;
++
++    mag = Modes.mag_lut [read_u16_iq(in)]; in += 2;
++    *mag_data++ = mag;
++    power += (uint32_t)mag * (uint32_t)mag;
++
++    mag = Modes.mag_lut [read_u16_iq(in)]; in += 2;
++    *mag_data++ = mag;
++    power += (uint32_t)mag * (uint32_t)mag;
++
++    mag = Modes.mag_lut [read_u16_iq(in)]; in += 2;
++    *mag_data++ = mag;
++    power += (uint32_t)mag * (uint32_t)mag;
++
++    mag = Modes.mag_lut [read_u16_iq(in)]; in += 2;
+     *mag_data++ = mag;
+     power += (uint32_t)mag * (uint32_t)mag;
+   }
+ 
+   for (i = 0; i < (nsamples & 7); i++)
+   {
+-    mag = Modes.mag_lut [*in++];
++    mag = Modes.mag_lut [read_u16_iq(in)]; in += 2;
+     *mag_data++ = mag;
+     power += (uint32_t)mag * (uint32_t)mag;
+   }
 --- a/src/demod-2000.c
 +++ b/src/demod-2000.c
-@@ -680,7 +680,7 @@
+@@ -680,7 +680,9 @@
  
          if (mode_A) /* We have found a valid ModeA/C in the data */
          {
 -          mm.timestamp_msg = mag->sample_timestamp + ((j+1) * 6);
-+          mm.timestamp_msg = mag->sample_timestamp + ((j+1) * 6) - (mag->overlap * 6);
++          uint64_t ts_off = (uint64_t)(j + 1) * 6ULL;
++          uint64_t ts_back = (uint64_t)mag->overlap * 6ULL;
++          mm.timestamp_msg = (mag->sample_timestamp + ts_off >= ts_back) ? (mag->sample_timestamp + ts_off - ts_back) : 0ULL;
  
            /* compute message receive time as block-start-time + difference in the 12MHz clock
             */
-@@ -957,7 +957,7 @@
+@@ -957,7 +959,9 @@
  
        /* Set initial mm structure details
         */
 -      mm.timestamp_msg = mag->sample_timestamp + (j * 6);
-+      mm.timestamp_msg = mag->sample_timestamp + (j * 6) - (mag->overlap * 6);
++      uint64_t ts_off = (uint64_t)j * 6ULL;
++      uint64_t ts_back = (uint64_t)mag->overlap * 6ULL;
++      mm.timestamp_msg = (mag->sample_timestamp + ts_off >= ts_back) ? (mag->sample_timestamp + ts_off - ts_back) : 0ULL;
  
        /* Compute message receive time as block-start-time + difference in the 12MHz clock
         */
 --- a/src/demod-2400.c
 +++ b/src/demod-2400.c
-@@ -464,7 +464,7 @@
+@@ -464,7 +464,9 @@
  
        /* Set initial mm structure details
         */
 -      mm.timestamp_msg = mag->sample_timestamp + (j*5) + bestphase;
-+      mm.timestamp_msg = mag->sample_timestamp + (j*5) + bestphase - (mag->overlap * 5);
++      uint64_t ts_off = (uint64_t)j * 5ULL + (uint64_t)bestphase;
++      uint64_t ts_back = (uint64_t)mag->overlap * 5ULL;
++      mm.timestamp_msg = (mag->sample_timestamp + ts_off >= ts_back) ? (mag->sample_timestamp + ts_off - ts_back) : 0ULL;
  
        /* Compute message receive time as block-start-time + difference in the 12MHz clock
         */
-@@ -519,6 +519,9 @@
+@@ -519,6 +521,9 @@
  
    }  /* for (j = 0; j < mlen; j++) */
  
@@ -71,16 +189,21 @@
   */
  #include "misc.h"
  #include "demod.h"
-@@ -31,10 +30,20 @@
+@@ -26,15 +25,24 @@
+ {
+   struct modeS_message mm;
+   const uint16_t *m = mag->data;
++  if (mag->valid_length <= mag->overlap || mag->overlap < 72)
++     return;
+   uint32_t        mlen = mag->valid_length - mag->overlap;
+   uint32_t        f1_sample;
  
    memset (&mm, 0, sizeof(mm));
- 
+-
 -  double   noise_stddev = sqrt (mag->mean_power - mag->mean_level * mag->mean_level);
 -  unsigned noise_level = (unsigned) ((mag->mean_power + noise_stddev) * 65535 + 0.5);
 -
 -  for (f1_sample = 1; f1_sample < mlen; f1_sample++)
-+  if (!mlen || mag->overlap < 72)
-+     return;
 +  uint64_t sum = 0, squares = 0;
 +  for (uint32_t index = mag->overlap; index < mag->valid_length; ++index)
 +  {
@@ -96,7 +219,7 @@
    {
       /*
        * Mode A/C messages should match this bit sequence:
-@@ -105,7 +114,7 @@
+@@ -105,7 +113,7 @@
       float    f1a_power = (float)m[f1_sample] * m[f1_sample];
       float    f1b_power = (float)m[f1_sample+1] * m[f1_sample+1];
       float    fraction  = f1b_power / (f1a_power + f1b_power);
@@ -105,7 +228,7 @@
  
       /* same again for F2:
        * F2 is 20.3us / 14 bit periods after F1
-@@ -130,7 +139,7 @@
+@@ -130,7 +138,7 @@
       }
  
       unsigned f1f2_level = (f1_level > f2_level ? f1_level : f2_level);
@@ -114,7 +237,7 @@
       unsigned signal_threshold = (unsigned) (midpoint * M_SQRT2 + 0.5);  /* +3dB */
       unsigned noise_threshold  = (unsigned) (midpoint / M_SQRT2 + 0.5);  /* -3dB */
  
-@@ -208,7 +217,9 @@
+@@ -208,7 +216,9 @@
        /* For consistency with how the Beast / Radarcape does it,
         * we report the timestamp at the second framing pulse (F2)
         */
@@ -142,21 +265,22 @@
      { "adsb-fi-max-distance",    ARG_FUNC,    (void*) adsb_fi_max_distance },
      { "adsb-fi-print-non-icao",  ARG_FUNC,    (void*) adsb_fi_print_non_icao },
      { "adsb-fi-print-old",       ARG_FUNC,    (void*) adsb_fi_print_old },
-@@ -1108,6 +1114,12 @@
+@@ -1108,6 +1114,14 @@
      return (false);
    }
--
-+
+ 
 +  if (rtlsdr_get_tuner_type (Modes.rtlsdr.device) == RTLSDR_TUNER_UNKNOWN)
 +  {
 +    LOG_STDERR ("RTLSDR tuner unavailable. Cannot start reception.\n");
++    rtlsdr_close (Modes.rtlsdr.device);
++    Modes.rtlsdr.device = NULL;
 +    return (false);
 +  }
 +
    if (Modes.sample_rate == 8000000)
    {
      LOG_STDERR ("RTLSDR cannot use 8 MS/s sample-rate.\n");
-@@ -1207,6 +1219,8 @@
+@@ -1207,6 +1221,8 @@
    {
      out_buf->flags   = MAGBUF_DISCONTINUOUS;
      out_buf->dropped = dropped;
@@ -165,7 +289,49 @@
    }
  
    dropped = 0;
-@@ -3094,8 +3108,24 @@
+@@ -1214,7 +1230,6 @@
+   /* Compute the sample timestamp and system timestamp for the start of the block
+    */
+   out_buf->sample_timestamp = Modes.sample_counter * 12E6 / Modes.sample_rate;
+-  Modes.sample_counter += samples_read;
+ 
+   /* Get the approx system time for the start of this block
+    */
+@@ -1229,6 +1244,7 @@
+     *to_convert = out_buf->total_length - out_buf->overlap;
+     dropped = samples_read - *to_convert;
+   }
++  Modes.sample_counter += *to_convert;
+ 
+   out_buf->valid_length = out_buf->overlap + *to_convert;
+   return (out_buf);
+@@ -1271,20 +1287,16 @@
+   {
+     /**
+      * Convert the raw I/Q `in_buf` data to a "magnitude-squared"
+-     * buffer into `out_buf->data [ofs]`. The main-thread will pick up
+-     * this buffer by `fifo_dequeue()` and use it to feed the selected
+-     * `Modes.demod_func()` function. \ref demod.h
+-     */
+-    fifo_enqueue (out_buf);
+-
+-    /**
+-     * Since `sizeof(*out_buf->overlap) == Modes.bytes_per_sample`,
+-     * this is valid pointer arithmetics. But what about SDRPlay?
++     * buffer into `out_buf->data [out_buf->overlap]` BEFORE enqueuing,
++     * so the main thread and fifo_enqueue()'s overlap tail capture see
++     * the populated samples without a data race.
+      */
+     out_buf->valid_length = out_buf->overlap + to_convert;
+ 
+     (*Modes.converter_func) (in_buf, &out_buf->data [out_buf->overlap], to_convert,
+                              Modes.converter_state, &out_buf->mean_power);
++
++    fifo_enqueue (out_buf);
+ 
+     if (Modes.sdrplay.device && (Modes.debug & DEBUG_GENERAL2))
+        sdrplay_dump_mag_vector (out_buf->data + out_buf->overlap, out_buf->valid_length);
+@@ -3094,8 +3106,30 @@
    size_t left = sizeof(buf);
    int    i;
  
@@ -177,12 +343,18 @@
 +    {
 +      unsigned level = (unsigned)(sqrt(fmin(1.0, fmax(0.0, mm->sig_level))) * 255.0 + 0.5);
 +      int prefix = snprintf (p, left, "~%02X%d", level, mm->error_bits);
-+      p += prefix;
-+      left -= prefix;
++      if (prefix > 0 && (size_t)prefix < left)
++      {
++        p += prefix;
++        left -= (size_t)prefix;
++      }
 +    }
 +    int n = snprintf (p, left, "@%012llX", (unsigned long long)(mm->timestamp_msg & 0xFFFFFFFFFFFFULL));
-+    p += n;
-+    left -= n;
++    if (n > 0 && (size_t)n < left)
++    {
++      p += n;
++      left -= (size_t)n;
++    }
 +  }
 +  else
 +  {
@@ -192,11 +364,11 @@
  
    for (i = 0; i < mm->msg_bits / 8 && left > 5; i++)
    {
-@@ -4535,6 +4565,23 @@
+@@ -4535,6 +4569,23 @@
    bool init_error = true;   /* assume some 'x_init()' failure */
    int  rc;
  
-+  /* Enumeration does not open, retune or claim a receiver. */
++  /* Enumeration queries USB strings without retuning or starting capture. */
 +  if (argc == 2 && !strcmp(argv[1], "--list-devices"))
 +  {
 +    uint32_t count = rtlsdr_get_device_count();
@@ -216,3 +388,111 @@
  #if defined(_DEBUG)
    crtdbug_init();
  #endif
+@@ -4666,5 +4717,5 @@
+   if (!init_error && !Modes.no_stats)
+      show_statistics();
+   modeS_cleanup();
+-  return (0);
+-}
++  return (init_error ? 1 : 0);
++}
+--- a/src/externals/RTLSDR/librtlsdr.c
++++ b/src/externals/RTLSDR/librtlsdr.c
+@@ -692,14 +692,14 @@
+ static int List_Devices (int index, found_device *found)
+ {
+   SP_DEVINFO_DATA DeviceInfoData;
+-  char            DeviceID [256];
+-  char            DeviceID2 [256];
+-  char            devInterfaceGuidArray [256];
+-  char            Mfg [80];
+-  char            Service [32]; /* Driver service name. */
++  char            DeviceID [256] = "";
++  char            DeviceID2 [256] = "";
++  char            devInterfaceGuidArray [256] = "";
++  char            Mfg [80] = "";
++  char            Service [32] = ""; /* Driver service name. */
+   HKEY            hkeyDevInfo;
+   DWORD           length;
+-  int             vid, pid;
++  int             vid = 0, pid = 0;
+   int             DeviceIndex = 0;
+   int             count = 0;
+   HDEVINFO        DeviceInfoSet;
+@@ -739,16 +739,23 @@
+     if (_strnicmp(DeviceID, "USB\\VID_", 8))
+        continue;
+ 
+-    if (!_strnicmp(DeviceID + 22, "MI_01", 5))
++    size_t id_len = strlen (DeviceID);
++    if (id_len < 21)
+        continue;
+ 
+-    sscanf (DeviceID + 8, "%04X", &vid);
+-    sscanf (DeviceID + 17, "%04X", &pid);
++    if (id_len >= 27 && !_strnicmp(DeviceID + 22, "MI_01", 5))
++       continue;
++
++    vid = 0;
++    pid = 0;
++    if (sscanf (DeviceID + 8, "%04X", &vid) != 1 ||
++        sscanf (DeviceID + 17, "%04X", &pid) != 1)
++       continue;
+ 
+     if (!find_known_device(vid, pid, __LINE__))
+        continue;
+ 
+-    if (!_strnicmp(DeviceID + 22, "MI_", 3))
++    if (id_len >= 25 && !_strnicmp(DeviceID + 22, "MI_", 3))
+     {
+       /* This is a composite device.
+        * The 'SerialNumber' will come from the parent device.
+@@ -776,8 +783,13 @@
+       RTL_TRACE_WINUSB ("SetupDiGetDeviceRegistryProperty", last_error);
+       continue;
+     }
++    Service[sizeof(Service) - 1] = '\0';
++    Mfg[sizeof(Mfg) - 1] = '\0';
+     if (found)
+-       strncpy (found->mfg, Mfg, sizeof(found->mfg));
++    {
++      strncpy (found->mfg, Mfg, sizeof(found->mfg) - 1);
++      found->mfg[sizeof(found->mfg) - 1] = '\0';
++    }
+ 
+     hkeyDevInfo = SetupDiOpenDevRegKey (DeviceInfoSet, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_QUERY_VALUE);
+     if (hkeyDevInfo == INVALID_HANDLE_VALUE)
+@@ -787,7 +799,7 @@
+       continue;
+     }
+ 
+-    length = sizeof(devInterfaceGuidArray);
++    length = sizeof(devInterfaceGuidArray) - 1;
+     memset (devInterfaceGuidArray, '\0', sizeof(devInterfaceGuidArray));
+ 
+     if (RegQueryValueExA(hkeyDevInfo, "DeviceInterfaceGUIDs", NULL, NULL, (BYTE*)devInterfaceGuidArray, &length) != ERROR_SUCCESS)
+@@ -810,17 +822,19 @@
+       found->vid = vid;
+       found->pid = pid;
+ 
+-      strcpy (DevicePath, "\\\\?\\");
+-      strcat (DevicePath, DeviceID);
+-      strcat (DevicePath, "#");
+-      strcat (DevicePath, &devInterfaceGuidArray[0]);
++      devInterfaceGuidArray[sizeof(devInterfaceGuidArray) - 1] = '\0';
++      if (!devInterfaceGuidArray[0])
++         continue;
++      int plen = snprintf (DevicePath, sizeof(DevicePath), "\\\\?\\%s#%s", DeviceID, &devInterfaceGuidArray[0]);
++      if (plen <= 8 || (size_t)plen >= sizeof(DevicePath) || (size_t)plen >= sizeof(found->DevicePath))
++         continue;
+       DevicePath[7] = '#';
+       backslash = strchr (DevicePath + 8, '\\');
+ 
+       if (backslash)
+          *backslash = '#';
+ 
+-      strcpy (found->DevicePath, DevicePath);
++      memcpy (found->DevicePath, DevicePath, (size_t)plen + 1U);
+       RTL_TRACE (2, "count: %d, found->mfg = %s\n"
+                     "                  DevicePath = %s\n", count, found->mfg, DevicePath);
+       break;

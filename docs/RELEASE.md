@@ -1,12 +1,12 @@
 # Windows download and source files
 
-[Download the latest verified Windows x64 installer — OmniRadar 2.7.0](https://github.com/ufo8mycow14/OmniRadar/releases/download/v2.7.0/OmniRadar-2.7.0-Windows-x64-Setup.exe)
+[Download the latest verified Windows x64 installer — OmniRadar 2.7.2](https://github.com/ufo8mycow14/OmniRadar/releases/download/v2.7.2/OmniRadar-2.7.2-Windows-x64-Setup.exe)
 
-OmniRadar 2.7.0 delivers the combined **ATC Radar**, **Marine Radar** and **Map 3D** desktop interface, simultaneous ADS-B aircraft and AIS vessel reception, offline searchable help (`F1`), worldwide emergency aircraft filters (**Tools → Emergency aviation** on Windows), Airframes xng 0.35.1 with stable RTL-SDR port selection, and the 2.5.1 Windows RTL tuner startup guard. See the [changelog](../CHANGELOG.md) for full version-by-version changes.
+OmniRadar 2.7.2 delivers the combined **ATC Radar**, **Marine Radar** and **Map 3D** desktop interface, simultaneous ADS-B aircraft and AIS vessel reception, offline searchable help (`F1`), worldwide emergency aircraft filters, Airframes xng 0.35.1, Airframes API quota/setup, rebuilt hardened Windows decoders/helpers and stable RTL-SDR selection. See the [changelog](../CHANGELOG.md) for version-by-version changes.
 
 ## Install and start
 
-1. Download `OmniRadar-2.7.0-Windows-x64-Setup.exe` from [Releases](https://github.com/ufo8mycow14/OmniRadar/releases/tag/v2.7.0).
+1. Download `OmniRadar-2.7.2-Windows-x64-Setup.exe` from [Releases](https://github.com/ufo8mycow14/OmniRadar/releases/tag/v2.7.2).
 2. Run setup. The app, offline help and supported USB driver components are included. An existing healthy WinUSB binding is preserved. Windows elevation and driver-signature checks still apply.
 3. If you want to send received aircraft to Flightradar24, select **Install optional Flightradar24 sharing**. Setup downloads its unchanged component from `repo-feed.flightradar24.com` over HTTPS and checks both the archive and executable against pinned SHA-256 values. This step needs internet access and Windows `tar.exe` (Windows 10 version 1803 or later).
 4. Open **OmniRadar** from the Start menu. Configure your source and actual antenna location in **Settings → Receiver and antenna**, save, then start reception. Press `F1` for the offline guide.
@@ -20,10 +20,10 @@ The installer is unsigned. Check the file name, download location and published 
 
 | File | Purpose |
 | --- | --- |
-| `OmniRadar-2.7.0-Windows-x64-Setup.exe` | App, receiver runtime, offline help, notices and offline driver setup, with optional vendor sharing download. |
-| `OmniRadar-2.7.0-source.zip` | Project source, tests, installer source, current native patches and build instructions as of this release. |
-| `OmniRadar-2.7.0-corresponding-source.zip` | Exact dependency source archives, the app source ZIP, helper source/overlays, notices and source index. |
-| `OmniRadar-2.7.0-Windows-x64-Portable.zip` | Extract-and-run receiver; USB drivers and optional sharing require the installer. |
+| `OmniRadar-2.7.2-Windows-x64-Setup.exe` | App, receiver runtime, offline help, notices and offline driver setup, with optional vendor sharing download. |
+| `OmniRadar-2.7.2-source.zip` | Project source, tests, installer source, current native patches and build instructions as of this release. |
+| `OmniRadar-2.7.2-corresponding-source.zip` | Exact dependency source archives, the app source ZIP, helper source/overlays, notices and source index. |
+| `OmniRadar-2.7.2-Windows-x64-Portable.zip` | Extract-and-run receiver; USB drivers and optional sharing require the installer. |
 | `SHA256SUMS.txt` | SHA-256 digests for the four release files. |
 
 All source downloads are available at no charge from the same release page. Sources and binaries retain their own licences. The corresponding-source archive contains the upstream decoder plus the current Windows patch, Blink plus its current Windows patch, terminal-supervisor/guest-helper source, complete libwdi source/overlays, Cygwin 3.6.12-1, GCC 14.4.0-1 runtime source package, pyModeS 3.7.0, pyserial 3.5, pyais 3.3.1, attrs 26.1.0, PyInstaller 6.22.3, PySide6/Shiboken 6.12.1, QtBase 6.12.1, QtSvg 6.12.1, QtImageFormats 6.12.1, Airframes xng 0.35.1 and the SoapySDR/RTL-SDR/stable-selector build materials. The selected Qt libraries/plugins remain separate replaceable DLLs; the package does not use Qt WebEngine.

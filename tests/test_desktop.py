@@ -575,7 +575,8 @@ class DesktopIntegrationTests(unittest.TestCase):
     def test_status_recovery_clears_only_its_notice_and_reads_actual_upload(self):
         self.receiver.status_error = True
         self.refresh()
-        self.assertIn('Synthetic status failure', self.window.message.text())
+        self.assertIn('An internal error occurred.', self.window.message.text())
+        self.assertNotIn('Synthetic status failure', self.window.message.text())
         self.receiver.status_error = False
         self.refresh()
         self.assertTrue(self.window.message.isHidden())
@@ -1030,6 +1031,83 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.window._restore_ui_state()
         self.assertIsNone(self.window.aircraft_window)
         self.assertIs(self.window.list_panel.parent(), self.window.aircraft_dock)
+
+    def test_fresh_profile_hides_aircraft_list_while_preserving_layouts_and_ctrl_f(self):
+        # 1. Fresh profile (empty ui-state.ini): hidden by default, map & ACARS visible
+        self.ui_settings.clear()
+        self.ui_settings.sync()
+        self.window._restore_ui_state()
+        self.window._size_first_workspace()
+        self.app.processEvents()
+        self.assertTrue(self.window.aircraft_dock.isHidden())
+        self.assertTrue(self.window._list_collapsed)
+        self.assertFalse(self.window.map.list_button.isChecked())
+        self.assertFalse(self.window._table_action.isChecked())
+        self.assertFalse(self.window.map_dock.isHidden())
+        self.assertFalse(self.window.acars_dock.isHidden())
+
+        # 2. Keyboard Ctrl+F path auto-reveals hidden dock and focuses search_box
+        self.window._find_aircraft()
+        self.app.processEvents()
+        self.assertFalse(self.window.aircraft_dock.isHidden())
+        self.assertFalse(self.window._list_collapsed)
+        self.assertTrue(self.window.map.list_button.isChecked())
+        self.assertTrue(self.window._table_action.isChecked())
+
+        # 3. Legacy pre-v1 profile with explicit listCollapsed=false is honored
+        self.ui_settings.clear()
+        self.ui_settings.setValue('airspace/listCollapsed', False)
+        self.window._restore_ui_state()
+        self.app.processEvents()
+        self.assertFalse(self.window.aircraft_dock.isHidden())
+        self.assertFalse(self.window._list_collapsed)
+
+        # 4. Saved v1 profile visible stays visible across save/restore
+        self.window._set_list_collapsed(False)
+        self.window._save_ui_state()
+        self.window._restore_ui_state()
+        self.app.processEvents()
+        self.assertFalse(self.window.aircraft_dock.isHidden())
+        self.assertTrue(self.window._table_action.isChecked())
+
+        # 5. Saved v1 profile hidden stays hidden across save/restore
+        self.window._set_list_collapsed(True)
+        self.window._save_ui_state()
+        self.window._restore_ui_state()
+        self.app.processEvents()
+        self.assertTrue(self.window.aircraft_dock.isHidden())
+        self.assertFalse(self.window._table_action.isChecked())
+
+        # 6. Saved detached window stays floating & visible even if listCollapsed=true was stored
+        self.window._set_list_detached(True)
+        self.window._save_ui_state()
+        self.ui_settings.setValue('airspace/listCollapsed', True)
+        self.window._set_list_detached(False)
+        self.window._restore_ui_state()
+        self.app.processEvents()
+        self.assertTrue(self.window.aircraft_dock.isFloating())
+        self.assertFalse(self.window.aircraft_dock.isHidden())
+        self.assertIs(self.window.aircraft_window, self.window.aircraft_dock)
+        self.assertFalse(self.window._list_collapsed)
+        self.assertEqual(self.window._table_action.isChecked(), self.window.map.list_button.isChecked())
+
+        # 7. Missing detached monitor re-docks safely
+        self.window._set_list_detached(False)
+        self.ui_settings.setValue('airspace/listDetached', True)
+        self.ui_settings.setValue('airspace/detachedScreen', 'missing-monitor-h07')
+        self.window._restore_ui_state()
+        self.assertFalse(self.window.aircraft_dock.isFloating())
+        self.assertIsNone(self.window.aircraft_window)
+
+        # 8. Header collapse button, View action, and map LIST button stay in sync
+        self.window._table_action.trigger()
+        self.app.processEvents()
+        self.assertEqual(self.window._list_collapsed, self.window.aircraft_dock.isHidden())
+        self.assertEqual(self.window._table_action.isChecked(), self.window.map.list_button.isChecked())
+        self.window._collapse_button.click()
+        self.app.processEvents()
+        self.assertTrue(self.window.aircraft_dock.isHidden())
+        self.assertFalse(self.window.map.list_button.isChecked())
 
 
 if __name__ == '__main__':

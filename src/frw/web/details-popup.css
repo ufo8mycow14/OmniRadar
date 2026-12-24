@@ -38,5 +38,6 @@ body.details-open .aircraft-details {
   display: block;
   flex: 1 0 100%;
   font-size: 11px;
-  color: #596b7c;
+  color: #273a4b;
+  overflow-wrap: anywhere;
 }

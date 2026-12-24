@@ -130,5 +130,5 @@ def weather_summary(weather: dict[str, Any]) -> str:
             limit = '≥' if key in weather.get('lower_bounds', []) else ''
             if key == 'visibility_nm' and weather.get('visibility_exceeded'):
                 limit = '>'
-            parts.append(f'{label} {limit}{weather[key]:g} {unit}')
+            parts.append(f'{label} {limit}{weather[key]:g}\u00a0{unit}')
     return ' · '.join(parts) or ('Marine weather' if weather else 'Marine weather · no readings available')

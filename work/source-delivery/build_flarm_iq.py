@@ -110,9 +110,124 @@ def main() -> None:
         object_dir = temporary_dir / 'obj'
         object_dir.mkdir()
         librtlsdr_source = temporary_dir / 'librtlsdr-flarm-iq.c'
-        librtlsdr_source.write_bytes(
-            b'#line 1 "librtlsdr.c"\n' +
-            (RTL_DIR / 'librtlsdr.c').read_bytes() + b'\n' + IDENTITY_SOURCE.read_bytes())
+        rtl_text = (RTL_DIR / 'librtlsdr.c').read_text(encoding='utf-8').replace('\r\n', '\n')
+        def _replace_once(text: str, old: str, new: str, label: str) -> str:
+            if text.count(old) != 1:
+                raise RuntimeError(f'Expected exactly 1 occurrence of {label}, found {text.count(old)}.')
+            return text.replace(old, new, 1)
+
+        rtl_text = _replace_once(
+            rtl_text,
+            '  char            DeviceID [256];\n'
+            '  char            DeviceID2 [256];\n'
+            '  char            devInterfaceGuidArray [256];\n'
+            '  char            Mfg [80];\n'
+            '  char            Service [32]; /* Driver service name. */\n'
+            '  HKEY            hkeyDevInfo;\n'
+            '  DWORD           length;\n'
+            '  int             vid, pid;',
+            '  char            DeviceID [256] = "";\n'
+            '  char            DeviceID2 [256] = "";\n'
+            '  char            devInterfaceGuidArray [256] = "";\n'
+            '  char            Mfg [80] = "";\n'
+            '  char            Service [32] = ""; /* Driver service name. */\n'
+            '  HKEY            hkeyDevInfo;\n'
+            '  DWORD           length;\n'
+            '  int             vid = 0, pid = 0;',
+            'List_Devices locals',
+        )
+        rtl_text = _replace_once(
+            rtl_text,
+            '    if (!_strnicmp(DeviceID + 22, "MI_01", 5))\n'
+            '       continue;\n\n'
+            '    sscanf (DeviceID + 8, "%04X", &vid);\n'
+            '    sscanf (DeviceID + 17, "%04X", &pid);\n\n'
+            '    if (!find_known_device(vid, pid, __LINE__))\n'
+            '       continue;\n\n'
+            '    if (!_strnicmp(DeviceID + 22, "MI_", 3))',
+            '    size_t id_len = strlen (DeviceID);\n'
+            '    if (id_len < 21)\n'
+            '       continue;\n\n'
+            '    if (id_len >= 27 && !_strnicmp(DeviceID + 22, "MI_01", 5))\n'
+            '       continue;\n\n'
+            '    vid = 0;\n'
+            '    pid = 0;\n'
+            '    if (sscanf (DeviceID + 8, "%04X", &vid) != 1 ||\n'
+            '        sscanf (DeviceID + 17, "%04X", &pid) != 1)\n'
+            '       continue;\n\n'
+            '    if (!find_known_device(vid, pid, __LINE__))\n'
+            '       continue;\n\n'
+            '    if (id_len >= 25 && !_strnicmp(DeviceID + 22, "MI_", 3))',
+            'List_Devices ID parse',
+        )
+        rtl_text = _replace_once(
+            rtl_text,
+            '    if (found)\n'
+            '       strncpy (found->mfg, Mfg, sizeof(found->mfg));',
+            '    Service[sizeof(Service) - 1] = \'\\0\';\n'
+            '    Mfg[sizeof(Mfg) - 1] = \'\\0\';\n'
+            '    if (found)\n'
+            '    {\n'
+            '      strncpy (found->mfg, Mfg, sizeof(found->mfg) - 1);\n'
+            '      found->mfg[sizeof(found->mfg) - 1] = \'\\0\';\n'
+            '    }',
+            'List_Devices mfg copy',
+        )
+        rtl_text = _replace_once(
+            rtl_text,
+            '    length = sizeof(devInterfaceGuidArray);',
+            '    length = sizeof(devInterfaceGuidArray) - 1;',
+            'List_Devices reg length',
+        )
+        rtl_text = _replace_once(
+            rtl_text,
+            '      strcpy (DevicePath, "\\\\\\\\?\\\\");\n'
+            '      strcat (DevicePath, DeviceID);\n'
+            '      strcat (DevicePath, "#");\n'
+            '      strcat (DevicePath, &devInterfaceGuidArray[0]);\n'
+            '      DevicePath[7] = \'#\';\n'
+            '      backslash = strchr (DevicePath + 8, \'\\\\\');\n\n'
+            '      if (backslash)\n'
+            '         *backslash = \'#\';\n\n'
+            '      strcpy (found->DevicePath, DevicePath);',
+            '      devInterfaceGuidArray[sizeof(devInterfaceGuidArray) - 1] = \'\\0\';\n'
+            '      if (!devInterfaceGuidArray[0])\n'
+            '         continue;\n'
+            '      int plen = snprintf (DevicePath, sizeof(DevicePath), "\\\\\\\\?\\\\%s#%s", DeviceID, &devInterfaceGuidArray[0]);\n'
+            '      if (plen <= 8 || (size_t)plen >= sizeof(DevicePath) || (size_t)plen >= sizeof(found->DevicePath))\n'
+            '         continue;\n'
+            '      DevicePath[7] = \'#\';\n'
+            '      backslash = strchr (DevicePath + 8, \'\\\\\');\n\n'
+            '      if (backslash)\n'
+            '         *backslash = \'#\';\n\n'
+            '      memcpy (found->DevicePath, DevicePath, (size_t)plen + 1U);',
+            'List_Devices path build',
+        )
+        rtl_text = _replace_once(
+            rtl_text,
+            'int rtlsdr_open (rtlsdr_dev_t **out_dev, uint32_t index)',
+            'static int rtlsdr_open_expected (rtlsdr_dev_t **out_dev, uint32_t index, const char *expected_path)',
+            'rtlsdr_open signature',
+        )
+        rtl_text = _replace_once(
+            rtl_text,
+            '  if (List_Devices(index, &found) < 0 || !found.DevicePath[0])\n     goto err;',
+            '  if (List_Devices(index, &found) < 0 || !found.DevicePath[0])\n     goto err;\n'
+            '  if (expected_path && *expected_path && strcmp(found.DevicePath, expected_path) != 0)\n'
+            '  {\n'
+            '    last_error = ERROR_DEVICE_NOT_CONNECTED;\n'
+            '    goto err;\n'
+            '  }',
+            'rtlsdr_open_expected path binding',
+        )
+        rtl_text += (
+            '\nint rtlsdr_open (rtlsdr_dev_t **out_dev, uint32_t index)\n'
+            '{\n  return rtlsdr_open_expected(out_dev, index, NULL);\n}\n'
+        )
+        librtlsdr_source.write_text(
+            '#line 1 "librtlsdr.c"\n' + rtl_text + '\n' + IDENTITY_SOURCE.read_text(encoding='utf-8'),
+            encoding='utf-8',
+        )
         sources.insert(1, librtlsdr_source)
         flags.extend([f'/I"{IDENTITY_HEADER.parent}"', f'/I"{DSP_SOURCE.parent}"'])
         flags.extend(f'"{source}"' for source in sources)

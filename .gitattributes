@@ -2,6 +2,21 @@
 *.py text eol=lf
 *.md text eol=lf
 *.json text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
 *.sh text eol=lf
-*.png binary
 *.patch text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.txt text eol=lf
+*.iss text eol=lf
+*.ps1 text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.cpp text eol=lf
+*.inc text eol=lf
+*.cfg text eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

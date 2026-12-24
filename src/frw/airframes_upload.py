@@ -398,6 +398,11 @@ class AirframesUploader:
             response = connection.getresponse()
             response.read(4096)
             if response.status not in (200, 201, 202, 204):
+                try:
+                    connection.close()
+                except OSError:
+                    pass
+                self._connection = None
                 raise OSError(f"Airframes HTTP ingest returned status {response.status}.")
             return
         raise OSError("Unsupported Airframes transport.")

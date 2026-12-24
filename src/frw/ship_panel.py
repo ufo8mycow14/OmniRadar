@@ -65,9 +65,13 @@ def describe_tracks(feed: dict[str, Any], station: tuple[float | None, float | N
             vector = distance_bearing(station, row)
             if vector:
                 row.update(range_nm=round(vector[0], 2), bearing_deg=vector[1])
-        for key, first, second in (('length_m', 'to_bow', 'to_stern'), ('beam_m', 'to_port', 'to_starboard')):
-            if all(type(row.get(field)) in (int, float) and 0 < row[field] <= 511 for field in (first, second)):
-                row[key] = row[first] + row[second]
+        for key, first, second, cap in (('length_m', 'to_bow', 'to_stern', 511), ('beam_m', 'to_port', 'to_starboard', 63)):
+            if all(type(row.get(field)) in (int, float) and 0 <= row[field] <= cap for field in (first, second)):
+                total = row[first] + row[second]
+                if total > 0:
+                    row[key] = total
+                    if row[first] == cap or row[second] == cap:
+                        row[key.replace('_m', '_lower_bound')] = True
         for field, key in (('first_seen', 'first_utc'), ('last_seen', 'last_utc'),
                            ('position_received_at', 'position_utc'), ('identity_received_at', 'identity_utc')):
             if field in row and not (key == 'position_utc' and row.get('position_time_estimated')):

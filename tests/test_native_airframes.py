@@ -5,6 +5,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "work" / "desktoplibs")]
@@ -16,7 +17,7 @@ except ImportError as exc:
     QApplication = None
     QT_IMPORT_ERROR = str(exc)
 else:
-    from PySide6.QtWidgets import QApplication, QLabel
+    from PySide6.QtWidgets import QApplication, QLabel, QPushButton
     from frw.native_airframes import AirframesDialog, RadioProfileDialog
     from frw.native_airframes_catalog import AirframesCatalogDialog
     from frw.radio_decoders import decoder_catalog
@@ -52,6 +53,38 @@ class NativeAirframesTests(unittest.TestCase):
             self.assertIn("without a key", dialog.api_key.placeholderText().lower())
         finally:
             dialog.close()
+
+    def test_aircraft_presets_are_drafts_and_refresh_preserves_key_entry(self):
+        calls = []
+        dialog = AirframesDialog(lambda path, data, callback: calls.append((path, data)))
+        dialog.show()
+        dialog._loaded({'catalog': decoder_catalog(), 'status': {'aircraft_feed': 'Not configured'}})
+        self.assertEqual(dialog.feed_status.text(), 'Not configured')
+        dialog.api_key.setText('unsaved-test-key')
+        dialog._status_loaded({'status': {'api_quota': {'message': '9 remaining'}, 'aircraft_feed': 'Waiting'}})
+        self.assertEqual(dialog.api_key.text(), 'unsaved-test-key')
+        self.assertEqual(dialog.quota_status.text(), '9 remaining')
+        self.assertEqual(dialog.feed_status.text(), 'Waiting')
+        for width, height in ((640, 440), (1024, 800)):
+            dialog.resize(width, height)
+            self.app.processEvents()
+            self.assertTrue(dialog.feed_status.isVisible())
+            self.assertTrue(dialog.quota_status.isVisible())
+        for mode, frequency in [('VDL2', 136800000), ('ACARS', 131650000)]:
+            button = next(item for item in dialog.findChildren(QPushButton) if item.text() == f'Add {mode}…')
+            with patch.object(RadioProfileDialog, 'exec', return_value=RadioProfileDialog.DialogCode.Accepted):
+                button.click()
+            profile = calls[-1][1]['profiles'][-1]
+            self.assertEqual(profile['frequency_hz'], frequency)
+            self.assertFalse(profile['enabled'] or profile['share'])
+            self.assertIsNone(profile['device_index'])
+            editor = RadioProfileDialog(profile, decoder_catalog(), devices=[{'index': 0, 'serial': 'BUSY'}])
+            self.assertIsNone(editor.profile()['device_index'])
+            editor._validate()
+            self.assertEqual(editor.result(), RadioProfileDialog.DialogCode.Accepted)
+            editor.protocol.setCurrentIndex(editor.protocol.findData('adsb'))
+            self.assertFalse(editor.share.isEnabled())
+            editor.close()
 
     def test_protocol_presets_prefill_and_manual_editing_is_preserved(self):
         dialog = RadioProfileDialog(catalog=decoder_catalog())

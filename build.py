@@ -1,6 +1,6 @@
 """Build the portable application using project-local build dependencies."""
 from pathlib import Path
-import argparse,sys,shutil,ssl,struct,os
+import argparse,sys,shutil,struct,os
 ROOT=Path(__file__).resolve().parent
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--dist-dir',type=Path,default=ROOT/'work/package',help='Portable application output directory')
@@ -42,13 +42,44 @@ from frw.app_icon import write_windows_icon
 from PyInstaller.__main__ import run
 icon_path=work/'OmniRadar.ico'
 write_windows_icon(icon_path)
-extra_data=[]
-# Some bundled Python distributions load this stdlib trust resource in SSLContext.
-# Keep their certificate policy intact in the frozen application.
-trust_resource=Path(ssl.__file__).with_name('codex-rejected-cas.pem')
-if trust_resource.is_file(): extra_data=['--add-data',str(trust_resource)+';.']
+parts = [int(p) for p in __version__.split('.')]
+while len(parts) < 4:
+    parts.append(0)
+ver_tuple = tuple(parts[:4])
+version_file = work / 'version-info.txt'
+version_file.write_text(
+    f"""VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers={ver_tuple},
+    prodvers={ver_tuple},
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable('040904B0', [
+        StringStruct('CompanyName', "Kieran O'Rourke"),
+        StringStruct('FileDescription', 'OmniRadar — Combining Land Air & Sea'),
+        StringStruct('FileVersion', '{__version__}.0'),
+        StringStruct('InternalName', 'OmniRadar'),
+        StringStruct('LegalCopyright', "Copyright (C) 2026 Kieran O'Rourke"),
+        StringStruct('OriginalFilename', 'OmniRadar.exe'),
+        StringStruct('ProductName', 'OmniRadar'),
+        StringStruct('ProductVersion', '{__version__}')
+      ])
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+""",
+    encoding='utf-8',
+)
 run([str(ROOT/'src/launcher.py'),'--name','OmniRadar','--onedir','--windowed','--noconfirm','--clean',
-     '--icon',str(icon_path),
+     '--icon',str(icon_path),'--version-file',str(version_file),
      '--distpath',str(dist),'--workpath',str(work),
      '--specpath',str(work),'--paths',str(ROOT/'src'),'--paths',str(ROOT/'work/applibs'),
      '--paths',str(args.desktop_libs.resolve()),
@@ -58,7 +89,7 @@ run([str(ROOT/'src/launcher.py'),'--name','OmniRadar','--onedir','--windowed','-
      '--copy-metadata','pyais','--copy-metadata','attrs',
      '--exclude-module','PySide6.QtWebEngineCore','--exclude-module','PySide6.QtWebEngineWidgets',
      '--exclude-module','PySide6.QtWebEngineQuick','--exclude-module','PySide6.QtQml',
-     '--exclude-module','PySide6.QtQuick','--noupx']+extra_data)
+     '--exclude-module','PySide6.QtQuick','--noupx'])
 dest=dist/'OmniRadar'
 shutil.copytree(args.runtime_dir,dest/'runtime',dirs_exist_ok=True)
 if args.full_windows_release:

@@ -264,6 +264,12 @@ class AirframesLookup:
             cooldown = TRANSIENT_COOLDOWN_SECONDS
         except (HTTPException, ValueError, TypeError, OverflowError, RecursionError):
             result = self._flight_error("invalid_response", "Airframes returned an unreadable flight response.")
+        except BaseException:
+            with self._condition:
+                if self._flight_in_flight.get(key) == generation:
+                    self._flight_in_flight.pop(key, None)
+                self._condition.notify_all()
+            raise
 
         with self._condition:
             if self._flight_in_flight.get(key) == generation:
@@ -498,6 +504,12 @@ class AirframesLookup:
             cooldown = TRANSIENT_COOLDOWN_SECONDS
         except (HTTPException, ValueError, TypeError, OverflowError, RecursionError):
             result = self._error("invalid_response", "Airframes returned an unreadable aircraft record.")
+        except BaseException:
+            with self._lock:
+                if self._in_flight.get(requested) == generation:
+                    self._in_flight.pop(requested, None)
+                self._condition.notify_all()
+            raise
 
         with self._lock:
             if self._in_flight.get(requested) == generation:

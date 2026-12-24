@@ -151,6 +151,7 @@ const FrwMap=(()=>{
   function visual(row,chosen){
     const actualSymbol=keyData?.symbols?.[row.symbol]?row.symbol:'unknown';
     const role=keyData?.roles?.[row.firefighting_role]||null;
+    const service=!role?keyData?.service_roles?.[row.service_role]||null:null;
     const symbol=actualSymbol==='unknown'&&role&&symbolPaths[role.symbol]?role.symbol:actualSymbol;
     let colors,colorClass;
     if(row.map_emergency===true||row.conflict==='red'){
@@ -161,11 +162,13 @@ const FrwMap=(()=>{
       colors={fill:'#ffbd45',stroke:'#694700',trail:'#c27900'};colorClass='aircraft-symbol--selected';
     }else if(role){
       colors={fill:role.fill,stroke:role.stroke,trail:role.fill};colorClass='aircraft-symbol--role-'+row.firefighting_role;
+    }else if(service){
+      colors={fill:service.fill,stroke:service.stroke||'#0f172a',trail:service.fill};colorClass='aircraft-symbol--service-'+row.service_role;
     }else{
       const flow=trafficColors[row.flow]?row.flow:'enroute';colors=trafficColors[flow];colorClass='aircraft-symbol--'+flow;
     }
     const category=keyData?.symbols?.[actualSymbol]?.label||'Unknown category';
-    const description=[row.callsign||row.icao,category,role?.label,row.map_emergency===true?'Emergency reported by transponder':null,row.conflict==='red'?'Red conflict warning':row.conflict==='yellow'?'Conflict warning':null].filter(Boolean).join(' · ');
+    const description=[row.callsign||row.icao,category,role?.label||service?.label,row.map_emergency===true?'Emergency reported by transponder':null,row.conflict==='red'?'Red conflict warning':row.conflict==='yellow'?'Conflict warning':null].filter(Boolean).join(' · ');
     return {symbol,role,category,colors,colorClass,description};
   }
   function addSymbol(svg,symbol,track,size,colors,className){
@@ -394,7 +397,7 @@ const FrwMap=(()=>{
         entry={marker,trail,iconKey:''};aircraft.set(row.icao,entry);
       }
       const state=visual(row,chosen);
-      const iconKey=[keyVersion,row.callsign,row.track,row.symbol,row.firefighting_role,row.flow,row.map_emergency,row.conflict,chosen,state.colors.fill,state.colors.stroke,
+      const iconKey=[keyVersion,row.callsign,row.track,row.symbol,row.firefighting_role,row.service_role,row.flow,row.map_emergency,row.conflict,chosen,state.colors.fill,state.colors.stroke,
         flatRadar,row.altitude,row.on_ground,...(flatRadar?[row.groundspeed,row.source,row.fr24_position]:[])].join('|');
       if(iconKey!==entry.iconKey){
         entry.marker.setIcon(icon(row,chosen));entry.iconKey=iconKey;

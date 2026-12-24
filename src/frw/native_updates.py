@@ -102,7 +102,13 @@ class UpdateManager(QObject):
                 value, error = function(), None
             except Exception as exc:
                 value, error = None, exc
-            self.completed.emit(operation, value, error)
+            if not self.closed:
+                try:
+                    import shiboken6
+                    if shiboken6.isValid(self):
+                        self.completed.emit(operation, value, error)
+                except RuntimeError:
+                    pass
         self.pool.submit(work)
 
     def check(self) -> None:
@@ -126,7 +132,15 @@ class UpdateManager(QObject):
             return
         self.status = f'Downloading {release.version}… Reception continues.'
         self.progress = 0
-        self._run('download', lambda: download_release(release, self.directory/'updates', self.downloadProgress.emit))
+        def _progress_cb(received: int, total: int) -> None:
+            if not self.closed:
+                try:
+                    import shiboken6
+                    if shiboken6.isValid(self):
+                        self.downloadProgress.emit(received, total)
+                except RuntimeError:
+                    pass
+        self._run('download', lambda: download_release(release, self.directory/'updates', _progress_cb))
 
     def _progress(self, received: int, total: int) -> None:
         if not self.closed:

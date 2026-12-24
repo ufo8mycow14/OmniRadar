@@ -151,13 +151,15 @@ class Aircraft:
                 if mode >> 14 == 0:
                     d.update(sda=(mode>>8)&3,ident_active=bool(mode&0x1000),single_antenna=bool(mode&0x400),
                              ra_active=bool(mode&0x2000),atc_services=bool(mode&0x0800))
+                    if d['subtype']==1:
+                        d['antenna_offset_code'] = mode & 255
                 capability = d['capability_class']
                 if capability >> 14 == 0:
                     d['adsb_1090_in'] = bool(capability & 0x1000)
                     d['adsb_uat_in'] = bool(capability & (0x20 if d['subtype']==0 else 0x100))
                     if d['subtype']==1:
                         d.update(nac_v=(capability>>5)&7,nic_c=(capability>>4)&1,
-                                 surface_dimensions_code=capability&15,antenna_offset_code=mode&255)
+                                 surface_dimensions_code=capability&15)
                 if d['subtype']==0:
                     d['gva'] = (frame.data[10]>>6)&3
             return self._update(icao,d,now)

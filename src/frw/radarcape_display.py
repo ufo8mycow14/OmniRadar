@@ -185,15 +185,15 @@ def merge_radarcape_display_rows(local_rows: list[dict[str, Any]], snapshot: obj
                 "latitude", "longitude", "altitude", "altitude_baro", "groundspeed",
                 "track", "vertical_rate",
             } else "Radarcape"
-            if isinstance(last_seen, (int, float)):
+            if (isinstance(last_seen, (int, float)) and not isinstance(last_seen, bool)
+                    and math.isfinite(last_seen)):
                 # Jetvision's lla is measured from this aircraft-list snapshot,
                 # while uti/last_seen measures age since the aircraft report.
                 # They are independent clocks and must not be combined.
                 field_stamp = (snapshot_time - position_age
                                if target in {"latitude", "longitude"}
-                               and snapshot_time is not None
-                               and isinstance(position_age, (int, float))
-                               and not isinstance(position_age, bool)
+                               and isinstance(snapshot_time, (int, float)) and not isinstance(snapshot_time, bool)
+                               and isinstance(position_age, (int, float)) and not isinstance(position_age, bool)
                                and math.isfinite(position_age)
                                else last_seen)
                 row["field_times"][target] = float(field_stamp)

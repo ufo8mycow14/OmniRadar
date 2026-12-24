@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .airframes_lookup import AirframesLookup
+from .airframes_quota import AirframesQuota
 from .config import ConfigError, protect
 from .marine_exchange import MarineExchange
 from .ship_panel import describe_tracks
@@ -63,8 +64,9 @@ class AirframesService:
             self.settings_error = 'Airframes settings could not be read. Restore the settings file or explicitly replace or remove the API key.'
             self.share_enabled = self.lookup_enabled = False
             self._key = self._sealed_key = ''
-        self.lookup = AirframesLookup(self._key, enabled=self.lookup_enabled)
-        self.catalog_client = AirframesCatalogClient()
+        self.quota = AirframesQuota()
+        self.lookup = AirframesLookup(self._key, enabled=self.lookup_enabled, opener=self.quota.open)
+        self.catalog_client = AirframesCatalogClient(opener=self.quota)
         self.uploader = AirframesUpload()
         self.marine = MarineExchange(Path(directory), live_allowed=live_allowed)
         self.live_allowed = live_allowed
@@ -75,7 +77,7 @@ class AirframesService:
                                     decoder_catalog=decoder_catalog, decoder_resolver=resolve_decoder,
                                     marine_output=self._marine_output,
                                     ship_alert=lambda report: ship_alert(report) if ship_alert and self.live_allowed() else None,
-                                    share=self.uploader.submit, sharing_enabled=lambda: self.share_enabled)
+                                    share=self.uploader.submit, sharing_enabled=lambda: self.share_enabled and self.live_allowed())
 
     def _marine_output(self, source: str, lines: tuple[str, ...]) -> None:
         if self.live_allowed():
@@ -128,6 +130,30 @@ class AirframesService:
                     'lookup_revision': self._revision, 'sources_running': self.sources.running,
                     'source_revision': self.sources.selection_revision}
 
+    def _aircraft_feed(self, status: Record) -> str:
+        from .radio_sources import AIRCRAFT_FEEDS
+        profiles = [row for row in status['profiles'] if row['protocol'] in AIRCRAFT_FEEDS]
+        if not profiles:
+            return 'No aircraft feed. Add VDL2 or ACARS using a separate VHF radio or an existing decoder.'
+        if not self.live_allowed():
+            return 'Aircraft sharing is paused during playback or practice.'
+        if not any(row['enabled'] for row in profiles):
+            return 'Aircraft feed disabled. Scan for a free VHF radio or select a decoder, then edit the source to enable it and set a station ID.'
+        if not self.share_enabled:
+            return 'Aircraft sharing is off. Enable Airframes sharing and save the settings.'
+        shared = [row for row in profiles if row['enabled'] and row['share']]
+        if not shared:
+            return 'Enable a radio source and select sharing in its profile.'
+        if not status['running']:
+            return 'Aircraft feed configured. Start radio sources when the receiver is available.'
+        receiving = [row for row in shared if row['connected']]
+        if not receiving:
+            return 'Waiting for a decoder connection. Check Radio sources for input errors.'
+        accepted = sum(row['accepted'] for row in receiving)
+        if not accepted:
+            return 'Waiting for live aircraft messages. Check the antenna and local channels.'
+        return f'{accepted} aircraft reports decoded locally. Check your Airframes dashboard for station credit.'
+
     def snapshot(self) -> Record:
         from .radio_sources import MAX_MESSAGES
         status = self.sources.snapshot()
@@ -138,6 +164,8 @@ class AirframesService:
             reports.append(report)
         reports.sort(key=lambda report: report.get('received_at', 0))
         status['messages'] = reports[-MAX_MESSAGES:]
+        status['aircraft_feed'] = self._aircraft_feed(status)
+        status['api_quota'] = self.quota.snapshot() if self._key else None
         return {'status': status, 'sharing': self.uploader.snapshot()}
 
     def settings(self) -> Record:
@@ -181,6 +209,8 @@ class AirframesService:
                     temp.unlink(missing_ok=True)
                 if (lookup, key) != (self.lookup_enabled, self._key):
                     self._revision += 1
+                if key != self._key:
+                    self.quota.reset()
                 self._sealed_key, self._key = sealed, key
                 self.lookup_enabled, self.share_enabled = lookup, sharing
                 self.settings_error = ''
@@ -198,7 +228,7 @@ class AirframesService:
 
     def start(self) -> Record:
         with self._receiver_lock, self._lock:
-            if self.share_enabled:
+            if self.share_enabled and self.live_allowed():
                 self.uploader.start()
             try:
                 if self.live_allowed():

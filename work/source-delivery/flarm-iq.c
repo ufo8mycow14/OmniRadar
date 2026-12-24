@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <limits.h>
 #include <fcntl.h>
 #include <io.h>
@@ -80,9 +81,12 @@ static int parse_index(const char *value, uint32_t *index)
 {
     char *end = NULL;
     unsigned long parsed;
-    if (!value || !*value || *value == '-') return 0;
+    if (!value || !*value) return 0;
+    for (const char *p = value; *p; ++p)
+        if (*p < '0' || *p > '9') return 0;
+    errno = 0;
     parsed = strtoul(value, &end, 10);
-    if (!end || *end || parsed > UINT32_MAX) return 0;
+    if (errno == ERANGE || !end || *end || parsed > UINT32_MAX) return 0;
     *index = (uint32_t)parsed;
     return 1;
 }
@@ -100,9 +104,12 @@ static int parse_uint64(const char *value, uint64_t *number)
 {
     char *end = NULL;
     unsigned long long parsed;
-    if (!value || !*value || *value == '-') return 0;
+    if (!value || !*value) return 0;
+    for (const char *p = value; *p; ++p)
+        if (*p < '0' || *p > '9') return 0;
+    errno = 0;
     parsed = _strtoui64(value, &end, 10);
-    if (!end || *end) return 0;
+    if (errno == ERANGE || !end || *end) return 0;
     *number = (uint64_t)parsed;
     return 1;
 }
@@ -166,12 +173,14 @@ static int read_request(request_t *request)
 static int validate_device_selection(uint32_t index, uint32_t primary_index,
                                      const char *expected_key,
                                      const char *expected_serial,
-                                     const char *primary_key)
+                                     const char *primary_key,
+                                     char expected_path[256])
 {
     uint32_t count = rtlsdr_get_device_count();
     char key[69];
     char serial[256] = "";
     uint16_t vid = 0, pid = 0;
+    if (expected_path) expected_path[0] = '\0';
 
     if (primary_index != UINT32_MAX && primary_index >= count) {
         report("primary receiver index is not present in the RTL-SDR inventory.");
@@ -183,6 +192,10 @@ static int validate_device_selection(uint32_t index, uint32_t primary_index,
     }
     if (!device_key_at(index, key, &vid, &pid) || strcmp(key, expected_key) != 0) {
         report("selected tuner USB path no longer matches its saved device key.");
+        return 0;
+    }
+    if (expected_path && frw_rtlsdr_get_device_identity(index, &vid, &pid, expected_path, 256) != 0) {
+        report("could not capture the selected RTL-SDR USB interface path.");
         return 0;
     }
     if (primary_key && *primary_key) {
@@ -523,11 +536,16 @@ int main(int argc, char **argv)
         report("a primary USB device key requires a physical primary index.");
         return 2;
     }
+    char expected_path[256] = "";
     if (!validate_device_selection(device_index, primary_index, device_key,
-                                   serial, primary_key)) return 3;
+                                   serial, primary_key, expected_path)) return 3;
 
-    if (rtlsdr_open(&device, device_index) != 0 || !device) {
+    if (frw_rtlsdr_open_expected(&device, device_index, expected_path) != 0 || !device) {
         report("could not open the selected secondary RTL-SDR.");
+        goto cleanup;
+    }
+    if (rtlsdr_get_tuner_type(device) == RTLSDR_TUNER_UNKNOWN) {
+        report("selected RTL-SDR tuner is unavailable or unidentified.");
         goto cleanup;
     }
     if (rtlsdr_set_sample_rate(device, FLARM_SAMPLE_RATE) != 0 ||

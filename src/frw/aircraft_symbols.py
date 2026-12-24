@@ -38,32 +38,32 @@ SYMBOLS = {
 FIREFIGHTING_ROLES = {
     'water_bomber': {
         'label': 'Water bomber / air tanker', 'tag': 'BOMBER', 'symbol': 'small',
-        'fill': '#ff702e', 'stroke': '#702400',
+        'fill': '#ff702e', 'stroke': '#702400', 'cell_bg': '#ffedd5', 'cell_fg': '#7c2d12',
         'description': 'Possible fixed-wing water or retardant drop aircraft. Not confirmation of dispatch.',
     },
     'air_observer': {
         'label': 'Air Observers', 'tag': 'AIR OBSERVER', 'symbol': 'light',
-        'fill': '#f97316', 'stroke': '#7c2d12',
+        'fill': '#f97316', 'stroke': '#7c2d12', 'cell_bg': '#fef3c7', 'cell_fg': '#78350f',
         'description': 'Aerial observation, reconnaissance and fire-edge mapping.',
     },
     'helitak': {
         'label': 'Helitak', 'tag': 'HELITAK', 'symbol': 'helicopter',
-        'fill': '#ea580c', 'stroke': '#7c2d12',
+        'fill': '#ea580c', 'stroke': '#7c2d12', 'cell_bg': '#fed7aa', 'cell_fg': '#7c2d12',
         'description': 'Helicopters used for water or retardant drops and crew support.',
     },
     'firebird': {
         'label': 'Firebird', 'tag': 'FIREBIRD', 'symbol': 'helicopter',
-        'fill': '#ef4444', 'stroke': '#7f1d1d',
+        'fill': '#ef4444', 'stroke': '#7f1d1d', 'cell_bg': '#fee2e2', 'cell_fg': '#7f1d1d',
         'description': 'Rotary-wing command, coordination and specialist support.',
     },
     'firespotter': {
         'label': 'Firespotter', 'tag': 'FIRESPOTTER', 'symbol': 'light',
-        'fill': '#fb923c', 'stroke': '#9a3412',
+        'fill': '#fb923c', 'stroke': '#9a3412', 'cell_bg': '#ffedd5', 'cell_fg': '#9a3412',
         'description': 'Aircraft used to spot ignitions, smoke and fire spread.',
     },
     'birddog': {
         'label': 'Birddog', 'tag': 'BIRDDOG', 'symbol': 'small',
-        'fill': '#dc2626', 'stroke': '#7f1d1d',
+        'fill': '#dc2626', 'stroke': '#7f1d1d', 'cell_bg': '#fecaca', 'cell_fg': '#7f1d1d',
         'description': 'Lead aircraft coordinating air tankers and waterbombers.',
     },
 }
@@ -103,6 +103,10 @@ def aircraft_key() -> dict[str, object]:
     return {
         'symbols': {key: {'label': label, 'size': size} for key, (label, size) in SYMBOLS.items()},
         'roles': {key: spec.copy() for key, spec in FIREFIGHTING_ROLES.items()},
+        'service_roles': {
+            key: {'label': label, 'tag': tag, 'fill': color, 'stroke': '#0f172a'}
+            for key, (label, tag, color) in SERVICE_ROLES.items()
+        },
     }
 
 

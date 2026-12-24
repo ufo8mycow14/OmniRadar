@@ -153,15 +153,21 @@ def main(argv=None):
         except Exception as error:
             cleanup_errors.append(error)
         if cleanup_errors and sys.exc_info()[0] is None:
-            raise RuntimeError('Application shutdown could not finish: ' + str(cleanup_errors[0]))
+            raise _ShutdownError('Application shutdown could not finish: ' + str(cleanup_errors[0]))
         pending_update = getattr(receiver, 'pending_update', None)
         if not cleanup_errors and sys.exc_info()[0] is None and pending_update:
             from frw.updates import launch_update
             launch_update(pending_update)
 
 
+class _ShutdownError(RuntimeError):
+    """Raised when shutdown cleanup fails after the app already started."""
+
+
 def report_startup_error(error, *, headless=False):
-    message = 'OmniRadar could not start.\n\n' + str(error)
+    heading = ('OmniRadar encountered an error while closing.\n\n'
+               if isinstance(error, _ShutdownError) else 'OmniRadar could not start.\n\n')
+    message = heading + str(error)
     if sys.platform == 'win32' and not headless:
         ctypes.windll.user32.MessageBoxW(None, message, 'OmniRadar', 0x10)
     else:

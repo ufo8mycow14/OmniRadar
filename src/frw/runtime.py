@@ -1,6 +1,6 @@
 """Receiver lifecycle and the unchanged official Flightradar24 feeder."""
 from __future__ import annotations
-import collections, datetime, ipaddress, json, logging, logging.handlers, os, platform, re
+import codecs, collections, datetime, ipaddress, json, logging, logging.handlers, os, platform, re
 import math, shutil, socket, ssl, subprocess, threading, time
 import signal
 import sqlite3
@@ -186,8 +186,12 @@ class EventLog:
                     self.directory/'receiver.log', maxBytes=self.max_mb*1024*1024//4, backupCount=3, encoding='utf-8')
                 self._prune()
     def add(self, source: str, message: str) -> None:
-        # The vendor sometimes prints keys in diagnostic messages.
-        message = re.sub(r'(?i)\b[0-9a-f]{16}\b', '[sharing key redacted]', str(message))
+        # The vendor and external clients can print keys/tokens in diagnostics.
+        text = str(message)
+        text = re.sub(r'(?i)\b[0-9a-f]{16,}\b', '[sharing key redacted]', text)
+        text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+', r'\1[redacted]', text)
+        text = re.sub(r'(?i)(fr24key|share[_-]?code|api[_-]?key|password|passwd|secret|token)(\s*[:=]\s*["\']?)[^\s"\',;&]+', r'\1\2[redacted]', text)
+        message = text
         message = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', message).strip()[:3000]
         if not message: return
         stamp = datetime.datetime.now().isoformat(timespec='seconds')
@@ -1046,7 +1050,13 @@ class Receiver:
         self.last_frame = time.time()
         path = self.directory/'receiver.cfg'; path.write_text(decoder_config(c), encoding='utf-8')
         argv = [str(decoder_executable(self.bundle)), '--config', str(path), '--raw']
-        argv += ['--infile', c['iq_file']] if c['receiver']=='iq-file' else ['--device', c['device']]
+        if c['receiver'] == 'iq-file':
+            iq_file = str(c['iq_file'])
+            if iq_file.startswith('-'):
+                raise ConfigError('Select a valid IQ capture file path.')
+            argv += ['--infile', iq_file]
+        else:
+            argv += ['--device', c['device']]
         p = subprocess.Popen(argv, cwd=self.directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              creationflags=HIDDEN)
         self.process = p; self.state = 'receiving'; self.error = ''; parser = AVRParser()
@@ -1423,10 +1433,12 @@ class Feeder:
         (self.root/'etc/nsswitch.conf').write_text('hosts: files dns\n',encoding='ascii')
         # Reuse the current Windows DNS servers, with no OS configuration changes.
         try:
-            result = subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
+            powershell = str(Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe')
+            result = subprocess.run([powershell,'-NoProfile','-NonInteractive','-Command',
                 'Get-DnsClientServerAddress -AddressFamily IPv4 | ForEach-Object ServerAddresses | Select-Object -Unique'],
                 capture_output=True,timeout=8,creationflags=HIDDEN)
-            addresses = [str(ipaddress.IPv4Address(x.strip())) for x in result.stdout.decode(errors='replace').splitlines() if x.strip()]
+            addresses = ([str(ipaddress.IPv4Address(x.strip())) for x in result.stdout.decode(errors='replace').splitlines() if x.strip()]
+                         if result.returncode == 0 else [])
         except (ValueError,OSError,subprocess.TimeoutExpired): addresses = []
         if addresses: (self.root/'etc/resolv.conf').write_text(''.join('nameserver '+a+'\n' for a in addresses),encoding='ascii')
         self.http_port = free_port()
@@ -1481,8 +1493,11 @@ class Feeder:
         else:
             config['fr24key'] = self.receiver.settings.key()
         config_path = self.root/'etc/fr24feed.ini'
-        config_path.write_text(format_ini(config), encoding='utf-8')
-        os.chmod(config_path, 0o600)
+        temp_config = config_path.with_suffix('.tmp')
+        fd = os.open(temp_config, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(format_ini(config))
+        os.replace(temp_config, config_path)
         self.signup_config_path = config_path
         env = dict(os.environ)
         cert = next((p for p in ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt') if Path(p).is_file()), None)
@@ -1590,9 +1605,11 @@ class Feeder:
         self.signup_process = p
         def reader() -> None:
             saved = False
+            decoder = codecs.getincrementaldecoder('utf-8')('replace')
             while True:
-                if self.signup_master_fd is not None:
-                    try: chunk = os.read(self.signup_master_fd, 1)
+                master_fd = self.signup_master_fd
+                if master_fd is not None:
+                    try: chunk = os.read(master_fd, 1)
                     except OSError: chunk = b''
                     b = chunk
                 elif p.stdout is not None:
@@ -1600,7 +1617,9 @@ class Feeder:
                 else:
                     break
                 if not b: break
-                with self.signup_lock: self.signup_text = (self.signup_text+b.decode('utf-8',errors='replace'))[-30000:]
+                text_chunk = decoder.decode(b, final=False)
+                if text_chunk:
+                    with self.signup_lock: self.signup_text = (self.signup_text+text_chunk)[-30000:]
                 # The vendor may wait indefinitely after saving a completed signup.
                 # Closing its terminal input allows the supervisor to reap the tree.
                 if not saved and re.search(r'Saving settings to /etc/fr24feed\.ini\.\.\.\s*OK', self.signup_text):
@@ -1608,6 +1627,9 @@ class Feeder:
                     if self.signup_master_fd is None and p.stdin is not None:
                         try: p.stdin.close()
                         except (BrokenPipeError,OSError,ValueError): pass
+            tail = decoder.decode(b'', final=True)
+            if tail:
+                with self.signup_lock: self.signup_text = (self.signup_text+tail)[-30000:]
             p.wait()
             if self.signup_master_fd is None:
                 if p.stdout is not None:

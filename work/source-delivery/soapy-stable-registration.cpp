@@ -36,7 +36,8 @@ static std::vector<SoapySDR::Kwargs> findStableRTLSDR(const SoapySDR::Kwargs &ar
         info["serial"] = serial;
         info["product"] = product;
         info["manufacturer"] = manufacturer;
-        info["label"] = std::string(rtlsdr_get_device_name(i)) +
+        const char *name = rtlsdr_get_device_name(i);
+        info["label"] = std::string(name ? name : "RTL-SDR") +
                          " :: " + serial + " [" + key + "]";
         results.push_back(info);
     }

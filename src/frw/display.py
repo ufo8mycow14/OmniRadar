@@ -234,6 +234,10 @@ def sort_rows(rows: Iterable[dict[str, Any]], key: str | None, reverse: bool = F
         if key in ('registration', 'type'):
             metadata = row.get('planefinder')
             v = metadata.get(key) if isinstance(metadata, dict) else None
+            if not v and key == 'registration':
+                v = row.get('airframes_registration')
+            if not v and isinstance(row.get('airframes'), dict):
+                v = row['airframes'].get(key)
         else:
             v = row.get(key)
         if isinstance(v, str):
@@ -258,9 +262,12 @@ def quick_match(row: dict[str, Any], query: str | None) -> bool:
     if not q:
         return True
     metadata = row.get('planefinder')
-    fields = [row.get('callsign'), row.get('icao'), row.get('squawk')]
+    fields = [row.get('callsign'), row.get('icao'), row.get('squawk'), row.get('airframes_registration')]
     if isinstance(metadata, dict):
         fields.extend((metadata.get('registration'), metadata.get('type')))
+    airframes = row.get('airframes')
+    if isinstance(airframes, dict):
+        fields.extend((airframes.get('registration'), airframes.get('type')))
     return any(q in str(value or '').upper() for value in fields)
 
 

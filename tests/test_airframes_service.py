@@ -28,6 +28,28 @@ class AirframesServiceTests(unittest.TestCase):
     def test_new_lookup_preference_defaults_on_without_enabling_sharing(self):
         self.assertTrue(self.service.preferences()['lookup_enabled'])
         self.assertFalse(self.service.preferences()['share_enabled'])
+
+    def test_vdl2_draft_never_claims_hardware_and_readiness_does_not_imply_credit(self):
+        from frw.radio_sources import RadioSourceError
+        self.assertIn('No aircraft feed', self.service.snapshot()['status']['aircraft_feed'])
+        profile = {'name': 'VDL2', 'protocol': 'vdl2', 'source': 'decoder', 'decoder_id': 'xng',
+                   'frequency_hz': 136800000, 'enabled': False, 'share': False}
+        with patch.object(self.service.sources, 'device_inventory') as inventory:
+            draft = self.service.configure({'profiles': [profile], 'share_enabled': True})
+            self.assertIn('disabled', draft['status']['aircraft_feed'])
+            self.assertIsNone(draft['profiles'][0]['device_index'])
+            with self.assertRaisesRegex(RadioSourceError, 'Enable at least one'):
+                self.service.start()
+            with self.assertRaisesRegex(RadioSourceError, 'USB device'):
+                self.service.configure({'profiles': [{**profile, 'enabled': True}]})
+            inventory.assert_not_called()
+        profile.update(enabled=True, share=True, station_id='TEST-VDL2', device_index='serial:TEST')
+        ready = self.service.configure({'profiles': [profile]})
+        self.assertIn('Start radio sources', ready['status']['aircraft_feed'])
+        with patch.object(self.service, 'live_allowed', return_value=False):
+            self.assertIn('paused', self.service.snapshot()['status']['aircraft_feed'])
+            self.assertFalse(self.service.sources.sharing_enabled())
+
     def test_profile_free_selection_status_is_defaulted_without_service_or_database_init(self):
         with TemporaryDirectory() as path:
             directory = Path(path)
@@ -56,6 +78,7 @@ class AirframesServiceTests(unittest.TestCase):
         self.service.configure({'lookup_enabled': True, 'api_key': key})
         self.assertTrue(self.receiver.snapshot()['airframes']['lookup_enabled'])
         self.assertNotIn(key, json.dumps(self.service.settings()))
+        self.assertEqual(self.service.snapshot()['status']['api_quota']['limits']['day'], 500)
         self.assertNotIn(key, (self.directory / 'airframes-settings.json').read_text())
         self.receiver._airframes_service = None
         self.assertTrue(self.receiver.airframes_selection_status()['lookup_enabled'])
@@ -64,6 +87,7 @@ class AirframesServiceTests(unittest.TestCase):
             restored.query('airframe.icao', {'icao': 'A12345'})
         query.assert_called_once_with('airframe.icao', {'icao': 'A12345'}, key)
         restored.configure({'api_key': ''})
+        self.assertIsNone(restored.snapshot()['status']['api_quota'])
         self.assertFalse(restored.preferences()['has_api_key'])
         self.assertTrue(restored.selection_status()['lookup_enabled'])
 
@@ -215,6 +239,7 @@ class AirframesServiceTests(unittest.TestCase):
                         self.assertEqual(record['flight'], 'TEST123')
                         status = controller.execute('/api/airframes/status').data
                         self.assertEqual(status['status']['messages'][-1]['text'], 'Test record')
+                        self.assertIn('decoded locally', status['status']['aircraft_feed'])
                 finally:
                     self.service.stop()
 

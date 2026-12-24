@@ -2,6 +2,7 @@
 from __future__ import annotations
 import copy
 import fnmatch
+import ipaddress
 import json
 import math
 import os
@@ -207,11 +208,22 @@ def validate_features(value: object) -> dict[str, Any]:
             raise ConfigError('Enter one sender and one recipient email address.')
     return c
 
-def validate_endpoint(value: object) -> str:
+def validate_endpoint(value: object, *, allow_private: bool = False) -> str:
     value = text(value, 2048)
     url = urlsplit(value)
     if url.scheme != 'https' or not url.hostname or url.username or url.password or url.fragment:
         raise ConfigError('Use an HTTPS webhook/topic URL without embedded login details or a fragment.')
+    host = url.hostname.strip().rstrip('.').lower()
+    if not allow_private:
+        if host == 'localhost' or host.endswith(('.local', '.localhost', '.internal', '.invalid')):
+            raise ConfigError('Use a public HTTPS webhook/topic host.')
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            if not address.is_global or address.is_multicast or address.is_reserved or '%' in host:
+                raise ConfigError('Use a public unicast HTTPS webhook/topic address.')
     return value
 
 class FeatureSettings:

@@ -201,8 +201,9 @@ def prepare_update(release: Release, installer: Path | str, profile: Path | str,
     verify_installer(installer, release)
     directory = Path(profile).resolve() / 'updates'
     directory.mkdir(parents=True, exist_ok=True)
-    helper = directory / 'Apply-Update.ps1'
-    shutil.copy2(Path(__file__).parent/'data/Apply-Update.ps1', helper)
+    helper = (Path(__file__).resolve().parent / 'data/Apply-Update.ps1').resolve()
+    if not helper.is_file():
+        raise ValueError('The update helper script is missing from the application installation.')
     request = directory / 'install-request.json'
     _atomic_json(request, {'installer':str(Path(installer).resolve()),'sha256':release.sha256,'size':release.size,
         'executable':str(Path(sys.executable).resolve()),'profile':str(Path(profile).resolve()),

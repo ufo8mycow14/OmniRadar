@@ -7,7 +7,7 @@
   #define SetupOutput "..\work\installer-dist"
 #endif
 #ifndef AppVersion
-  #define AppVersion "2.7.0"
+  #define AppVersion "2.7.2"
 #endif
 #ifndef PublicRelease
   #define PublicRelease 0
@@ -21,7 +21,7 @@
 #if !FileExists(AddBackslash(AppSource) + "runtime\drivers\winusb\manifest.json")
   #error "The offline WinUSB driver manifest is missing from the application package."
 #endif
-#if AppVersion == "0.19.0" || AppVersion == "0.19.1" || AppVersion == "0.20.0" || AppVersion == "0.20.1" || AppVersion == "0.21.0" || AppVersion == "0.21.1" || AppVersion == "0.22.0" || AppVersion == "0.22.1" || AppVersion == "0.22.2" || AppVersion == "1.0.0" || AppVersion == "1.1.0" || AppVersion == "2.0.0" || AppVersion == "2.1.0" || AppVersion == "2.2.0" || AppVersion == "2.2.1" || AppVersion == "2.3.0" || AppVersion == "2.3.1" || AppVersion == "2.3.2" || AppVersion == "2.3.3" || AppVersion == "2.3.4" || AppVersion == "2.3.5" || AppVersion == "2.3.6" || AppVersion == "2.3.7" || AppVersion == "2.4.0" || AppVersion == "2.4.1" || AppVersion == "2.5.0" || AppVersion == "2.5.1" || AppVersion == "2.6.0" || AppVersion == "2.7.0"
+#if AppVersion == "0.19.0" || AppVersion == "0.19.1" || AppVersion == "0.20.0" || AppVersion == "0.20.1" || AppVersion == "0.21.0" || AppVersion == "0.21.1" || AppVersion == "0.22.0" || AppVersion == "0.22.1" || AppVersion == "0.22.2" || AppVersion == "1.0.0" || AppVersion == "1.1.0" || AppVersion == "2.0.0" || AppVersion == "2.1.0" || AppVersion == "2.2.0" || AppVersion == "2.2.1" || AppVersion == "2.3.0" || AppVersion == "2.3.1" || AppVersion == "2.3.2" || AppVersion == "2.3.3" || AppVersion == "2.3.4" || AppVersion == "2.3.5" || AppVersion == "2.3.6" || AppVersion == "2.3.7" || AppVersion == "2.4.0" || AppVersion == "2.4.1" || AppVersion == "2.5.0" || AppVersion == "2.5.1" || AppVersion == "2.6.0" || AppVersion == "2.7.0" || AppVersion == "2.7.1" || AppVersion == "2.7.2"
   #if !FileExists(AddBackslash(AppSource) + "runtime\decoder\xng\xng.exe")
     #error "The pinned xng decoder is required for a full Windows installer."
   #endif
@@ -110,6 +110,13 @@ AppId={{3A6F65B8-7F01-4F74-BDF8-18CB7E4CC305}
 AppName=OmniRadar
 AppVersion={#AppVersion}
 AppPublisher=Kieran O'Rourke
+VersionInfoVersion={#AppVersion}.0
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductName=OmniRadar
+VersionInfoProductVersion={#AppVersion}
+VersionInfoCompany=Kieran O'Rourke
+VersionInfoDescription=OmniRadar - Combining Land Air & Sea Setup
+VersionInfoCopyright=Copyright (C) 2026 Kieran O'Rourke
 DefaultDirName={code:GetInstallDirectory}
 DefaultGroupName=OmniRadar
 UsePreviousGroup=no
@@ -203,12 +210,18 @@ var
   ExistingDirectory: String;
 begin
   { Upgrade the earlier per-user portable installation when present. Profiles
-    remain in their established directory regardless of application location. }
-  ExistingDirectory := ExpandConstant('{localappdata}\Programs\FlightRadar24');
-  if FileExists(ExistingDirectory + '\OmniRadar.exe') or FileExists(ExistingDirectory + '\FlightRadar24.exe') then
-    Result := ExistingDirectory
-  else
-    Result := ExpandConstant('{autopf}\OmniRadar');
+    remain in their established directory regardless of application location.
+    Isolated test installs never target the real user installation directory. }
+  if not IsIsolatedInstall then
+  begin
+    ExistingDirectory := ExpandConstant('{localappdata}\Programs\FlightRadar24');
+    if FileExists(ExistingDirectory + '\OmniRadar.exe') or FileExists(ExistingDirectory + '\FlightRadar24.exe') then
+    begin
+      Result := ExistingDirectory;
+      Exit;
+    end;
+  end;
+  Result := ExpandConstant('{autopf}\OmniRadar');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -266,7 +279,7 @@ begin
   end;
   Log('USB driver setup summary: ' + DriverSummary);
   if DriverFailed and not WizardSilent then
-    MsgBox(DriverSummary, mbInformation, MB_OK);
+    MsgBox(DriverSummary, mbError, MB_OK);
 #if PublicRelease
   if WizardIsTaskSelected('fr24sharing') then
   begin
@@ -294,7 +307,7 @@ begin
     end;
     Log('Optional sharing setup summary: ' + FeederSummary);
     if FeederFailed and not WizardSilent then
-      MsgBox(FeederSummary, mbInformation, MB_OK);
+      MsgBox(FeederSummary, mbError, MB_OK);
   end;
 #endif
 end;

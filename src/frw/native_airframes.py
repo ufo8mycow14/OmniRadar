@@ -22,7 +22,7 @@ from .native_settings import fit_dialog
 _AIRFRAMES_HOME = "https://app.airframes.io/user/dashboard"
 _AIRFRAMES_CLAIM = "https://app.airframes.io/myip"
 _AIRFRAMES_API_KEYS = "https://app.airframes.io/user/settings/api-keys"
-_AIRFRAMES_DOCS = "https://github.com/airframesio/docs"
+_AIRFRAMES_DOCS = "https://docs.airframes.io/docs/feeding/vdl2"
 
 
 def _label(text: str) -> QLabel:
@@ -171,7 +171,7 @@ class RadioProfileDialog(QDialog):
         self.ais_gps.setChecked(bool(original.get('ais_gps')))
         form.addRow(self.ais_gps)
         self.station = QLineEdit(str(original.get("station_id") or ""))
-        self.station.setMaxLength(128)
+        self.station.setMaxLength(64)
         self.station.setAccessibleName("Airframes station identifier")
         form.addRow("Station ID", self.station)
         self.enabled = QCheckBox("Enable this source while the radio service runs")
@@ -202,6 +202,9 @@ class RadioProfileDialog(QDialog):
         self.decoder.currentIndexChanged.connect(self._apply_selected_template)
         self.source.currentIndexChanged.connect(self._source_changed)
         self._set_devices(original.get("device_key") or original.get("device_index"))
+        if current_protocol in ('vdl2', 'acars') and not original.get('device_key') and original.get('device_index') is None:
+            self.device.setCurrentIndex(-1)
+            self.device.setPlaceholderText('Scan and select a free receiver before enabling')
         self._sync_source_controls()
         fit_dialog(self, 740, 820)
 
@@ -226,6 +229,7 @@ class RadioProfileDialog(QDialog):
         self._fill_decoders()
         self._apply_selected_template()
         self._apply_mode_preset()
+        self._sync_source_controls()
 
     def _apply_mode_preset(self) -> None:
         protocol = self.protocol.currentData()
@@ -392,7 +396,7 @@ class RadioProfileDialog(QDialog):
             self.name.setFocus()
             return
         if (self.share.isEnabled() and self.share.isChecked()
-                and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.station.text().strip())):
+                and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", self.station.text().strip())):
             QMessageBox.warning(self, "Station ID required",
                                 "Enter a unique station ident for this feed (for example XX-YPPF-ACARS1).")
             self.station.setFocus()
@@ -405,7 +409,9 @@ class RadioProfileDialog(QDialog):
             QMessageBox.warning(self, "Port required", "Enter the local TCP or UDP port used by the external decoder.")
             self.port.setFocus()
             return
-        if self.source.currentData() == "decoder" and not self.device.currentText().strip():
+        draft = (self.protocol.currentData() in ('vdl2', 'acars') and not self.enabled.isChecked()
+                 and not self.share.isChecked())
+        if self.source.currentData() == "decoder" and not self.device.currentText().strip() and not draft:
             QMessageBox.warning(self, "USB device unavailable",
                                 "Scan USB devices or enter a stable device key for this managed decoder.")
             self.device.setFocus()
@@ -523,6 +529,7 @@ class AirframesDialog(QDialog):
         self._profiles: list[dict[str, Any]] = []
         self._catalog: list[dict[str, Any]] = []
         self._devices: list[dict[str, Any]] = []
+        self._stable_key_supported = False
         self._serial_ports: list[dict[str, Any]] = []
         self._visible = False
         self.setWindowTitle("OmniRadar · Receivers and decoders")
@@ -551,7 +558,17 @@ class AirframesDialog(QDialog):
     def _make_airframes_tab(self) -> None:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.addWidget(_label("Share supported live radio feeds with Airframes and look up matching aircraft information. Public lookups may work without an API key; account-specific access may require one."))
+        layout.addWidget(_label('Airframes does not accept ADS-B or UAT. Use a separate VHF receiver for VDL2 or ACARS, or connect a live decoder. Aircraft lookups are independent of sharing.'))
+        self.feed_status = _label('Checking aircraft feed…')
+        self.feed_status.setAccessibleName('Airframes aircraft feed readiness')
+        layout.addWidget(self.feed_status)
+        presets = QHBoxLayout()
+        for mode in ('vdl2', 'acars'):
+            add = QPushButton(f'Add {mode.upper()}…')
+            add.clicked.connect(lambda checked=False, protocol=mode: self._add_profile(protocol))
+            presets.addWidget(add)
+        layout.addLayout(presets)
+        layout.addWidget(_label('Presets start disabled. In Radio sources, scan for a free USB radio. Choose a unique station ID and enable both the source and its sharing option before starting.'))
         self.share_enabled = QCheckBox("Share enabled live radio sources with Airframes")
         self.share_enabled.setAccessibleName("Enable Airframes data sharing")
         layout.addWidget(self.share_enabled)
@@ -568,6 +585,9 @@ class AirframesDialog(QDialog):
         layout.addLayout(form)
         self.key_state = _label("No API key saved. Public lookups may work anonymously; account-specific data or entitlements may require a key.")
         layout.addWidget(self.key_state)
+        self.quota_status = _label('')
+        self.quota_status.setAccessibleName('Airframes API usage')
+        layout.addWidget(self.quota_status)
         self.remove_key = QPushButton("Remove saved API key")
         self.remove_key.clicked.connect(self._remove_api_key)
         layout.addWidget(self.remove_key)
@@ -584,9 +604,8 @@ class AirframesDialog(QDialog):
             links.addWidget(button)
         layout.addLayout(links)
         self.settings_note = _label(
-            "The API key is stored through Windows' protected credential storage. "
-            "Aircraft lookups use ICAO address and remain labelled Airframes details. "
-            "A station appears after its first real transmission; claim it from the same public IP used by the feeder."
+            "Windows protects the saved key. USB xng sends directly; the upload counters cover external inputs only. "
+            "Check station credit on the dashboard after the first live report."
         )
         layout.addWidget(self.settings_note)
         buttons = QHBoxLayout()
@@ -635,8 +654,7 @@ class AirframesDialog(QDialog):
         layout.addLayout(buttons)
         layout.addWidget(_label(
             "Use Add any source to assign a supported SDR decoder, select a detected USB serial receiver, or connect an existing TCP or UDP output. "
-            "Each USB device can run one decoder profile at a time. xng requires a unique USB serial; devices "
-            "with blank or duplicate serials cannot start an xng profile."
+            "Use a stable USB identity or a unique serial for xng. Do not select a radio in use by another application."
         ))
         self.add_profile.clicked.connect(lambda: self._add_profile())
         self.edit_profile.clicked.connect(self._edit_profile)
@@ -683,6 +701,7 @@ class AirframesDialog(QDialog):
             return
         status = result["status"] if isinstance(result.get("status"), dict) else {}
         sharing = result["sharing"] if isinstance(result.get("sharing"), dict) else {}
+        self._render_account_status(status)
         self._render_profiles(status.get("profiles") or [])
         self._render_reports(status.get("messages"))
         self.status.setText(self._status_text(status, sharing))
@@ -713,18 +732,27 @@ class AirframesDialog(QDialog):
         self.remove_key.setEnabled(bool(settings.get("has_api_key") or settings.get("settings_error")))
         status = result["status"] if isinstance(result.get("status"), dict) else {}
         profiles = status.get("profiles") if isinstance(status.get("profiles"), list) else []
+        self._render_account_status(status)
         self._render_profiles(profiles)
         self._render_reports(status.get("messages"))
         sharing = result["sharing"] if isinstance(result.get("sharing"), dict) else {}
         self.status.setText(self._status_text(status, sharing))
         self.stateChanged.emit(copy.deepcopy(result))
 
+    def _render_account_status(self, status: dict[str, Any]) -> None:
+        if 'aircraft_feed' in status:
+            self.feed_status.setText(str(status['aircraft_feed']))
+        if 'api_quota' in status:
+            quota = status['api_quota'] or {}
+            self.quota_status.setText(str(quota.get('message', '')))
+            self.quota_status.setVisible(bool(self.quota_status.text()))
+
     @staticmethod
     def _status_text(status: dict[str, Any], sharing: dict[str, Any] | None) -> str:
         parts = [f"Radio sources {'running' if status.get('running') else 'stopped'}."]
         if sharing:
             state = str(sharing.get("state") or "unavailable")
-            parts.append(f"Airframes upload {state}: {sharing.get('sent', 0)} sent, "
+            parts.append(f"External input upload {state}: {sharing.get('sent', 0)} sent, "
                          f"{sharing.get('queued', 0)} queued, {sharing.get('errors', 0)} errors, "
                          f"{sharing.get('dropped', 0)} dropped.")
             if sharing.get("last_error"):
@@ -885,7 +913,7 @@ class AirframesDialog(QDialog):
             self.status.setText('All eight source slots are in use. Edit or remove a source first.')
             return
         preset = {'protocol': protocol, 'source': source, 'name': f'{protocol.upper()} {len(self._profiles) + 1}',
-                  'enabled': True, 'share': False} if protocol else None
+                  'enabled': protocol not in ('vdl2', 'acars'), 'share': False} if protocol else None
         editor = RadioProfileDialog(profile=preset, catalog=self._catalog, devices=self._devices, parent=self,
                                     stable_key_supported=self._stable_key_supported,
                                     serial_ports=self._serial_ports)

@@ -638,7 +638,7 @@ class StatisticsPage(QWidget):
             with Path(path).open('w',encoding='utf-8-sig',newline='') as stream:
                 writer=csv.DictWriter(stream,fieldnames=list(rows[0]));writer.writeheader()
                 for row in rows:
-                    writer.writerow({key: "'"+value if isinstance(value,str) and value.startswith(('=','+','-','@')) else value for key,value in row.items()})
+                    writer.writerow({key: "'"+value if isinstance(value,str) and (value.startswith(('=','+','-','@','\t','\r')) or value.lstrip(' \t\r\n').startswith(('=','+','-','@'))) else value for key,value in row.items()})
             self.model.notice.emit('Retained '+kind+' exported.',False)
         except OSError as error:
             self.model.notice.emit(str(error),True)

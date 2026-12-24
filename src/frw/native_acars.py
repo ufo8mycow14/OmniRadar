@@ -366,7 +366,7 @@ class AcarsFeedPanel(QWidget):
 
     def _render(self, *_args: object) -> None:
         scrollbar = self.scroll_area.verticalScrollBar()
-        scroll_value = scrollbar.value() if hasattr(self, 'scroll') else 0
+        scroll_value = scrollbar.value()
         focused = self.focusWidget()
         query = self.search.text().strip().casefold() if hasattr(self, 'search') else ''
         shown = []
@@ -422,6 +422,8 @@ class AcarsFeedPanel(QWidget):
                 self.summary.setText('Sources · ' + ', '.join(states))
         else:
             self.summary.setText('Messages · local decoder feed')
-        if focused is not None and focused.isVisible():
-            focused.setFocus(Qt.FocusReason.OtherFocusReason)
+        if focused is not None:
+            import shiboken6
+            if shiboken6.isValid(focused) and focused.isVisible():
+                focused.setFocus(Qt.FocusReason.OtherFocusReason)
         scrollbar.setValue(min(scroll_value, scrollbar.maximum()))

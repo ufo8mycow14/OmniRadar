@@ -1371,8 +1371,7 @@ class NativeMap(QWidget):
                                     (self.map_button, 'Tilted map with aircraft raised above their positions. '
                                                      'Height is illustrative, not terrain clearance.')):
             button.setCheckable(True)
-            if button is not self.radar_button:
-                button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus if button is self.radar_button else Qt.FocusPolicy.ClickFocus)
             button.setMinimumHeight(44)
             button.setAccessibleName(button.text())
             button.setAccessibleDescription(description)
@@ -1902,6 +1901,7 @@ class _RadarCanvas(QWidget):
                 flow = classify_live_flow(row)
                 role = firefighting_role(row)
                 role_spec = FIREFIGHTING_ROLES.get(role or '')
+                service_spec = None if role_spec else SERVICE_ROLES.get(str(row.get('service_role') or ''))
                 trail = [point(item[0], item[1])[0] for item in row.get('trail', [])
                          if isinstance(item, (list, tuple)) and len(item) >= 2 and _position(item[0], item[1])]
                 if len(trail) > 1:
@@ -1910,6 +1910,7 @@ class _RadarCanvas(QWidget):
                                 '#ffdf00' if alert == 'yellow' else
                                 '#f3ba51' if chosen else
                                 role_spec['fill'] if role_spec else
+                                service_spec[2] if service_spec else
                                 '#22c55e' if flow == 'arrival' else
                                 '#3b82f6' if flow == 'departure' else '#317967')
                     tpen = QPen(tc, 3 if is_emergency(row) or alert else 2.2 if chosen else 1.5,
@@ -1924,10 +1925,16 @@ class _RadarCanvas(QWidget):
                 _plane(painter, position, row.get('track'), chosen, is_emergency(row),
                        conflict=row.get('conflict', ''), symbol=symbol, flow=flow,
                        firefighting_role=role if role_spec else None)
+                if service_spec and not is_emergency(row) and not row.get('conflict'):
+                    painter.setPen(QPen(QColor(service_spec[2]), 2))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawEllipse(position, symbol_radius(symbol) + 2, symbol_radius(symbol) + 2)
                 painter.setPen(QColor('#ffe0a1' if chosen else '#c8e3df'))
                 label = str(row.get('callsign') or row.get('icao') or '')
                 if role_spec:
                     label += ' · ' + role_spec['tag']
+                elif service_spec:
+                    label += ' · ' + service_spec[1]
                 painter.drawText(position + QPointF(15, 4), label)
                 self._markers.append((str(row.get('icao', '')), position))
             painter.setClipping(False)

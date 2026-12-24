@@ -19,3 +19,9 @@ int frw_rtlsdr_get_device_identity(uint32_t index, uint16_t *vid,
     memcpy(path, found.DevicePath, strlen(found.DevicePath) + 1U);
     return 0;
 }
+
+int frw_rtlsdr_open_expected(rtlsdr_dev_t **out_dev, uint32_t index,
+                             const char *expected_path)
+{
+    return rtlsdr_open_expected(out_dev, index, expected_path);
+}

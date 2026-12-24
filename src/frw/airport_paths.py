@@ -317,20 +317,20 @@ def _rdp(points: list[tuple[float, float]], epsilon: float = 0.0007) -> list[lis
         start, end = stack.pop()
         lat1, lon1 = points[start]
         lat2, lon2 = points[end]
-        dx = lon2 - lon1
+        dx = ((lon2 - lon1 + 540.0) % 360.0) - 180.0
         dy = lat2 - lat1
         denom = dx * dx + dy * dy
         max_d2 = -1.0
         split = -1
         for i in range(start + 1, end):
             plat, plon = points[i]
+            pdx = ((plon - lon1 + 540.0) % 360.0) - 180.0
+            pdy = plat - lat1
             if denom <= 1e-18:
-                d2 = (plat - lat1) ** 2 + (plon - lon1) ** 2
+                d2 = pdy * pdy + pdx * pdx
             else:
-                t = max(0.0, min(1.0, ((plon - lon1) * dx + (plat - lat1) * dy) / denom))
-                proj_lon = lon1 + t * dx
-                proj_lat = lat1 + t * dy
-                d2 = (plat - proj_lat) ** 2 + (plon - proj_lon) ** 2
+                t = max(0.0, min(1.0, (pdx * dx + pdy * dy) / denom))
+                d2 = (pdy - t * dy) ** 2 + (pdx - t * dx) ** 2
             if d2 > max_d2:
                 max_d2 = d2
                 split = i

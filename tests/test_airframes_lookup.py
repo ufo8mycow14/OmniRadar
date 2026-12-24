@@ -9,11 +9,15 @@ from datetime import datetime, timezone
 from email.message import Message
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.request import Request
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from frw.airframes_lookup import API_ROOT, AIRFRAME_CACHE_SECONDS, AirframesLookup
+from frw.airframes_catalog import AirframesCatalogClient
+from frw.airframes_quota import AirframesQuota
 
 
 class Response:
@@ -71,6 +75,72 @@ class AirframesLookupTests(unittest.TestCase):
             "flights": [{"flight": "IGNORED"}],
             "messages": [{"text": "IGNORED"}],
         }
+
+    def test_cached_selection_and_catalogue_share_the_reported_quota(self):
+        quota = AirframesQuota(clock=lambda: self.now)
+        key = 'local-airframes-test-key'
+        lookup = AirframesLookup(key, enabled=True, opener=quota.open)
+        catalog = AirframesCatalogClient(opener=quota)
+        response = Response(self.record(), url=f'{API_ROOT}/airframes/icao/A12B34')
+        response.headers['ratelimit-policy'] = 'minute;q=10;w=60, hour;q=100;w=3600, day;q=500;w=86400'
+        response.headers['ratelimit'] = 'minute;a=1;w=20, hour;a=8;w=3500, day;a=12;w=86300'
+        with patch.object(quota._opener, 'open', return_value=response) as network:
+            for attempt in range(2):
+                self.assertEqual(lookup.lookup_icao('A12B34')['state'], 'ready')
+            self.assertEqual(network.call_count, 1)
+            self.assertEqual(quota.snapshot()['remaining'], {'minute': 1, 'hour': 8, 'day': 12})
+            self.assertTrue(quota.snapshot()['reported'])
+            catalog.query('airframe.icao', {'icao': 'A12B34'}, key)
+            limited = catalog.query('airframe.icao', {'icao': 'A12B34'}, key)
+            self.assertEqual(limited['error_code'], 'rate_limited')
+            self.assertEqual(limited['retry_after'], 20)
+            self.assertEqual(network.call_count, 2)
+            self.now = 120
+            self.assertEqual(quota.snapshot()['remaining'], {'minute': 10, 'hour': 7, 'day': 11})
+            self.assertNotIn(key, json.dumps(quota.snapshot()))
+
+    def test_free_windows_and_anonymous_requests(self):
+        quota = AirframesQuota(clock=lambda: self.now)
+        request = Request(API_ROOT, headers={'Authorization': 'Bearer test-api-key'})
+        with patch.object(quota._opener, 'open', return_value=Response({})) as network:
+            for attempt in range(10):
+                quota.open(request, 1)
+            with self.assertRaises(HTTPError) as blocked:
+                quota.open(request, 1)
+            self.assertEqual(blocked.exception.code, 429)
+            self.assertEqual(network.call_count, 10)
+            quota.open(Request(API_ROOT), 1)
+            self.assertEqual(network.call_count, 11)
+            self.assertEqual(quota.snapshot()['remaining'], {'minute': 0, 'hour': 90, 'day': 490})
+            self.now = 3600
+            self.assertEqual(quota.snapshot()['remaining'], {'minute': 10, 'hour': 100, 'day': 490})
+            self.now = 86400
+            self.assertEqual(quota.snapshot()['remaining']['day'], 500)
+
+    def test_provider_pause_and_reset_ignore_late_previous_account_response(self):
+        quota = AirframesQuota(clock=lambda: self.now)
+        request = Request(API_ROOT, headers={'Authorization': 'Bearer test-api-key'})
+        headers = Message()
+        headers['Retry-After'] = '90'
+        error = HTTPError(API_ROOT, 429, 'slow down', headers, None)
+        with patch.object(quota._opener, 'open', side_effect=error) as network:
+            with self.assertRaises(HTTPError):
+                quota.open(request, 1)
+            self.now += 30
+            with self.assertRaises(HTTPError):
+                quota.open(request, 1)
+            self.assertEqual(quota.snapshot()['retry_after'], 60)
+            self.assertEqual(network.call_count, 1)
+        quota.reset()
+        def late_response(*args, **kwargs):
+            quota.reset()
+            response = Response({})
+            response.headers['RateLimit'] = 'day;a=0;w=86270'
+            return response
+        with patch.object(quota._opener, 'open', side_effect=late_response):
+            quota.open(request, 1)
+        self.assertEqual(quota.snapshot()['remaining']['day'], 500)
+        self.assertEqual(quota.snapshot()['retry_after'], 0)
 
     def test_lookup_uses_documented_icao_endpoint_and_returns_allowlisted_identity(self):
         result = self.lookup.lookup_icao("a12b34")
@@ -503,6 +573,15 @@ class AirframesLookupTests(unittest.TestCase):
         self.lookup._opener = lambda request, timeout: Response(
             self.record(), url="https://redirect.invalid/airframes")
         self.assertEqual(self.lookup.lookup_icao("A12B34")["error_code"], "redirect_refused")
+
+    def test_quota_parser_accepts_quoted_and_unquoted_ietf_headers(self):
+        from frw.airframes_quota import _limits
+        self.assertEqual(_limits({'RateLimit-Policy': 'minute;q=10;w=60, hour;q=100;w=3600'}, 'RateLimit-Policy', 'q'),
+                         {'minute': 10, 'hour': 100})
+        self.assertEqual(_limits({'RateLimit': 'minute; a="7"; w=20, day; a="412"; w=86300'}, 'RateLimit', 'a'),
+                         {'minute': 7, 'day': 412})
+        self.assertEqual(_limits({'RateLimit': 'x' * 1025}, 'RateLimit', 'a'), {})
+        self.assertEqual(_limits({'RateLimit': 'minute;a="abc", hour;a=9999999999'}, 'RateLimit', 'a'), {})
 
 
 if __name__ == "__main__":

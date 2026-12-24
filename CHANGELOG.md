@@ -1,5 +1,17 @@
 # Changes
 
+## 2.7.2 — Hardening, native decoder fixes, parity and Airframes release · 24 December 2026
+
+- Includes the 2.7.1 Airframes setup presets, shared API quota tracking and case-insensitive quoted/unquoted `RateLimit` header parsing.
+- **Native decoders & helpers:** Fixed `dump1090.c` `rx_callback` FIFO data race, `sample_counter` double-count, `init_error` exit code, `snprintf` bounds, `convert.c` strict-aliasing reads, `demod-2000`/`demod-2400`/`demod-2400AC` underflow guards, `librtlsdr` `List_Devices()` bounds/NUL/copy safety, `soapy-stable-registration.cpp` NULL name guard, `RTLSDR_TUNER_UNKNOWN` guards, `flarm-iq.c` strict numeric parsing and `expected_path` open binding, `build_stable_soapy_rtlsdr.ps1` new-DLL probe order, and BOM-free UTF-8 JSON provenance writes across staging scripts.
+- **Security & packaging:** Pinned `wdi-simple.exe` SHA-256 and exit cleanup in `Install-UsbDriver.ps1`, restricted staging ACL & TLS 1.3 in `Install-Feeder.ps1`, added PE `VersionInfo` for both `OmniRadar.exe` and `Setup.exe`, promoted default desktop libraries to Qt `6.12.1`, hardened diagnostics/EventLog/CSV/SSRF/POSIX-0600/update-relaunch/UDP reuse paths, added `scripts/check-release.py`, test auto-discovery, LF `.gitattributes`, CI `checks` job, and safer public-source scripts.
+- **Desktop, web & domain fixes:** Fresh-profile hidden Aircraft list (`H-07` preserving saved layouts/detached windows/`Ctrl+F`), `SERVICE_ROLES` 4-surface parity, WCAG AA firefighting role cells, roving `StrongFocus` on view switcher, `shiboken6.isValid` emit guards, `\u00a0` weather units, Airframes reg/type table sort & search, `maxLength=4096` + safe `readProfiles(false)`, `airframes_lookup.py` `BaseException` singleflight cleanup, TC31 v2 `antenna_offset_code`, antimeridian `_rdp`, AIS `0 m`/`511 m`/`63 m` lower bounds, `radarcape_display.py` bool/NaN guards, `waypoints.py` `360.0°`, `control.py` ASCII-digit query checks, `runtime.py` incremental UTF-8 PTY decoder, and Esri-free regenerated `USER-GUIDE.md`.
+
+## 2.7.1 — Airframes setup and API usage · 22 December 2026 (local build)
+
+- Add disabled VDL2 and ACARS presets to the desktop and browser. Show receiver readiness separately from Airframes station credit, reject direct ADS-B and UAT sharing, and check station identifiers before starting.
+- Share API limits between selected aircraft and catalogue queries. Display the Free allowance and provider-reported usage, and pause when a limit is reached.
+
 ## 2.7.0 — Worldwide emergency aircraft and public OmniRadar Windows release · 19 December 2026
 
 - **feat(emergency):** Add worldwide emergency aircraft filters to the desktop and browser: **Airborne emergency aircraft** (explicitly reported airborne), **All emergency aircraft**, **Emergency signals** (transponder squawks), firefighting roles and other emergency services. On Windows, **Tools → Emergency aviation** lists current matches, evidence, unpositioned matches and a local verified aircraft register. Callsign hints and local register entries are not confirmed dispatches; no incident or fire feeds are included.
@@ -162,7 +174,7 @@
 
 ## 0.22.2 — Aircraft key
 
-- Open **Aircraft key** from the map to identify all 16 ADS-B categories, the five ResponseWatchSA firefighting roles and the colours for flight phase, selection and alerts. Both the Windows and browser maps show category silhouettes and tag recognised firefighting callsigns.
+- Open **Aircraft key** from the map to identify all 16 ADS-B categories, the six ResponseWatchSA firefighting roles and the colours for flight phase, selection and alerts. Both the Windows and browser maps show category silhouettes and tag recognised firefighting callsigns.
 
 ## 0.22.1 — local build
 

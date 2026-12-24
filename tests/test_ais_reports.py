@@ -160,7 +160,7 @@ class AISReportTests(unittest.TestCase):
                                'wave_metres': 2.5, 'swell_metres': 3, 'swell_2_deg': 230, 'swell_2_seconds': 12,
                                'swell_2_metres': 2, 'ice_deposit_cm': 11, 'ice_edge_deg': 360}.items():
             self.assertEqual(report['weather'][name], expected, name)
-        self.assertIn('Wind 19.44 kt', report['summary'])
+        self.assertIn('Wind 19.44\u00a0kt', report['summary'])
         missing, = AISReceiver().feed_nmea(_application(21, '1' * 304))
         self.assertEqual((missing['weather'], missing['observation']), ({}, {}))
         self.assertIn('no readings', missing['summary'])
@@ -192,7 +192,7 @@ class AISReportTests(unittest.TestCase):
         self.assertIs(current['weather']['ice'], False)
         maximum = '0' * 66 + _bits(7, 126) + '0' * 210 + _bits(9, 501) + '01' + '0' * 10
         limited, = AISReceiver().feed_nmea(_application(31, maximum))
-        self.assertIn('Wind ≥126 kt', limited['summary'])
+        self.assertIn('Wind ≥126\u00a0kt', limited['summary'])
         self.assertIn('salinity_ppt', limited['weather']['lower_bounds'])
         self.assertIs(limited['weather']['ice'], True)
         tidal = '0' * 34 + _bits(10, 1) + _bits(6, 32) + '0' * 89 + _bits(8, 251)
@@ -224,16 +224,16 @@ class AISReportTests(unittest.TestCase):
             feed = owner.shipping()
             self.assertFalse(any(row['category'] == 'Weather' for row in feed['messages']))
             card = feed['weather_card']
-            self.assertIn('Wind 18 kt', card['summary'])
-            self.assertIn('Waves 1.6 m', card['summary'])
-            self.assertIn('Current 2.4 kt', card['summary'])
+            self.assertIn('Wind 18\u00a0kt', card['summary'])
+            self.assertIn('Waves 1.6\u00a0m', card['summary'])
+            self.assertIn('Current 2.4\u00a0kt', card['summary'])
             self.assertEqual(card['mmsi'], '123456789')
             self.assertEqual(card['channel'], 'B')
             self.assertNotIn('raw_nmea', card)
             self.assertNotIn('source_id', card)
             self.assertFalse(card['connected'])
             card['summary'] = 'Modified by caller'
-            self.assertIn('Wind 18 kt', owner.shipping()['weather_card']['summary'])
+            self.assertIn('Wind 18\u00a0kt', owner.shipping()['weather_card']['summary'])
             tick.return_value = 3700
             self.assertIsNone(owner.shipping()['weather_card'])
             tick.return_value = 101
@@ -248,7 +248,7 @@ class AISReportTests(unittest.TestCase):
             self.assertFalse(owner._accept(profile, dict(envelope, nmea=[_weather_frame()[:-2] + 'ZZ'])))
             self.assertIsNone(owner.shipping()['weather_card'])
             self.assertTrue(owner._accept(profile, envelope))
-            self.assertIn('Wind 18 kt', owner.shipping()['weather_card']['summary'])
+            self.assertIn('Wind 18\u00a0kt', owner.shipping()['weather_card']['summary'])
             owner.stop()
             self.assertIsNone(owner.shipping()['weather_card'])
 
@@ -328,13 +328,13 @@ class AISReportTests(unittest.TestCase):
                                      'current_2_knots': 3.5, 'current_3_depth_metres': 15, 'level_metres': 0.95,
                                      'wave_metres': 1.6, 'swell_deg': 152, 'swell_seconds': 11}.items():
                     self.assertEqual(values[field], value, field)
-                self.assertIn('Wind 18 kt', event['summary'])
-                self.assertIn('Current 2.4 kt', event['summary'])
-                self.assertIn('Waves 1.6 m', event['summary'])
+                self.assertIn('Wind 18\u00a0kt', event['summary'])
+                self.assertIn('Current 2.4\u00a0kt', event['summary'])
+                self.assertIn('Waves 1.6\u00a0m', event['summary'])
                 self.assertEqual(receiver.snapshot(), [])
         missing, = AISReceiver().feed_nmea(_weather_frame(unavailable=True))
         self.assertFalse(missing['weather'])
-        self.assertNotIn('0 kt', missing['summary'])
+        self.assertNotIn('0\u00a0kt', missing['summary'])
 
     def test_short_weather_data_is_preserved_as_binary_not_default_readings(self):
         for kind, prefix in ((8, '00'), (25, '01')):

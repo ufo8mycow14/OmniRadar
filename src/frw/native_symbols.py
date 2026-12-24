@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygo
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout, QLabel,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from .aircraft_symbols import FIREFIGHTING_ROLES, SYMBOLS
+from .aircraft_symbols import FIREFIGHTING_ROLES, SERVICE_ROLES, SYMBOLS
 
 
 @lru_cache(maxsize=len(SYMBOLS))
@@ -214,6 +214,32 @@ class AircraftSymbolGuide(QDialog):
             roles.addWidget(icon, row, column * 2)
             roles.addWidget(text, row, column * 2 + 1)
         content_layout.addLayout(roles)
+        service_title = QLabel('Other emergency services')
+        service_title.setStyleSheet('font-weight: 600;')
+        content_layout.addWidget(service_title)
+        services = QGridLayout()
+        services.setHorizontalSpacing(12)
+        services.setColumnStretch(1, 1)
+        services.setColumnStretch(3, 1)
+        for index, (key, (label, tag, colour)) in enumerate(SERVICE_ROLES.items()):
+            pixmap = QPixmap(42, 42)
+            pixmap.fill(QColor('#eff7fb'))
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor(colour), 2.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(21, 21), 13, 13)
+            painter.end()
+            icon = QLabel()
+            icon.setFixedSize(42, 42)
+            icon.setPixmap(pixmap)
+            icon.setAccessibleName(f'{label} · {tag}')
+            text = QLabel(f'{label} · {tag}\nRing marker for identified emergency service aircraft.')
+            text.setWordWrap(True)
+            row, column = divmod(index, 2)
+            services.addWidget(icon, row, column * 2)
+            services.addWidget(text, row, column * 2 + 1)
+        content_layout.addLayout(services)
         source_title = QLabel('Other traffic')
         source_title.setStyleSheet('font-weight: 600;')
         content_layout.addWidget(source_title)

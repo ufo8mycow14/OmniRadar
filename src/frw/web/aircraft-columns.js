@@ -48,7 +48,8 @@
       button.textContent = firstVisible.textContent;
       button.setAttribute('aria-label', select.getAttribute('aria-label') || select.textContent);
       button.addEventListener('click', () => {
-        if (window.FrwSelectAircraft) window.FrwSelectAircraft(select.textContent, true, true);
+        const target = select.dataset?.aircraft || select.textContent;
+        if (window.FrwSelectAircraft) window.FrwSelectAircraft(target, true, true);
         else select.click();
       });
       firstVisible.replaceChildren(button);

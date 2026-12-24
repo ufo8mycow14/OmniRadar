@@ -319,7 +319,6 @@ class PlaneFinderService:
                 self._ensure_worker_locked()
                 self._wake.set()
             else:
-                self._receiver_active = False
                 self._state = 'needs_location' if not location_ok else 'needs_share_code'
                 self._message = ('Enter the actual receiver latitude and longitude before sharing.'
                                  if not location_ok else 'Enter a Plane Finder receiver share code.')

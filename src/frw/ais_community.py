@@ -105,7 +105,7 @@ def _track(entry: Any, now: float, settings: dict[str, Any], expire: int) -> dic
         observed = datetime.fromisoformat(stamp.replace('Z', '+00:00')).timestamp()
     except (ValueError, OSError, OverflowError):
         return None
-    if not _between(entry.get('age_s'), 0, expire) or not 0 <= now - observed <= expire:
+    if not _between(entry.get('age_s'), 0, expire) or not -5 <= now - observed <= expire:
         return None
     row: dict[str, Any] = dict(mmsi=identity, data_source=NAME, latitude=latitude, longitude=longitude,
                               last_seen=observed, position_received_at=observed, position_current=True,
@@ -160,7 +160,7 @@ def fetch(settings: dict[str, Any], clock: Callable[[], float], cursor: str, pag
             or type(meta.get('full')) is not bool or type(meta.get('expire_s')) is not int
             or meta['expire_s'] <= 0 or type(meta.get('count')) is not int or meta['count'] != len(data)):
         raise ValueError('Invalid community listing.')
-    poll = _cursor(meta.get('poll'))
+    poll = _cursor(meta['poll']) if meta.get('poll') is not None else ''
     more = meta.get('next') is not None
     complete = meta.get('complete', not more)
     if type(complete) is not bool or complete == more:

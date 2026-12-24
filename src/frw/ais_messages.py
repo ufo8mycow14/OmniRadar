@@ -259,8 +259,12 @@ def decode_message(bits: str, sentences: tuple[str, ...], stamp: float, source_i
             report.update(aid_type=fields['aid_type'], name=fields.get('full_name') or fields.get('name', ''))
     if kind in (5, 19, 21, 24):
         for key in ('to_bow', 'to_stern', 'to_port', 'to_starboard', 'mothership_mmsi'):
-            if fields.get(key):
-                report[key] = fields[key]
+            value = fields.get(key)
+            if key == 'mothership_mmsi':
+                if value:
+                    report[key] = value
+            elif type(value) is int and 0 <= value <= (511 if key in ('to_bow', 'to_stern') else 63):
+                report[key] = value
         if kind == 5:
             report['eta_utc'] = {key: fields[key] for key, lower, upper in (
                 ('month', 1, 12), ('day', 1, 31), ('hour', 0, 23), ('minute', 0, 59))

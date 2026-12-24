@@ -195,11 +195,11 @@ def protect(data: bytes, decrypt: bool = False) -> bytes:
 
 class Settings:
     def __init__(self, directory: Path) -> None:
-        self.directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
+        self.directory=Path(directory);self.directory.mkdir(parents=True,exist_ok=True)
         if os.name != 'nt':
-            try: os.chmod(directory,0o700)
+            try: os.chmod(self.directory,0o700)
             except OSError: pass
-        self.path=directory/'settings.json';self.key_path=directory/('sharing-key.dpapi' if os.name=='nt' else 'sharing-key')
+        self.path=self.directory/'settings.json';self.key_path=self.directory/('sharing-key.dpapi' if os.name=='nt' else 'sharing-key')
         self.value=validate(json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else {})
     def save(self, c: dict[str, Any]) -> None:
         c=validate(c);p=self.path.with_suffix('.tmp')
@@ -218,11 +218,16 @@ class Settings:
             p=self.key_path.with_suffix('.tmp')
             payload = protect(value.encode('ascii')) if os.name=='nt' else value.encode('ascii')
             fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+            wrapped = False
             try:
-                with os.fdopen(fd,'wb') as stream: stream.write(payload)
+                stream = os.fdopen(fd,'wb')
+                wrapped = True
+                with stream:
+                    stream.write(payload)
             except Exception:
-                try: os.close(fd)
-                except OSError: pass
+                if not wrapped:
+                    try: os.close(fd)
+                    except OSError: pass
                 raise
             if os.name != 'nt': os.chmod(p,0o600)
             os.replace(p,self.key_path)

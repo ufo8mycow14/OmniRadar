@@ -46,7 +46,7 @@ try {
 } finally {
     if (-not $ValidateOnly) {
         $result | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding UTF8
-        if ($parentExited -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
+        if ($result.success -and $parentExited -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
             $arguments = '--data-dir ' + (Quote-Argument $updateProfile)
             if ($plan.resume_receiver -eq $true) { $arguments += ' --start-receiver' }
             # The user-facing main application must open a visible window.

@@ -377,7 +377,7 @@ function appendFlarmRows(body){
  for(const track of tracks){
   const id='FLARM:'+String(track.id||''),tr=document.createElement('tr');if(id===selected)tr.className='selected';
   const first=document.createElement('td'),button=document.createElement('button');button.className='icao';button.textContent='FLARM';button.dataset.aircraft=id;button.setAttribute('aria-label','Show nearby FLARM traffic '+(track.callsign||track.registration||track.id));button.addEventListener('click',()=>selectAircraft(id,true));first.append(button);tr.append(first);
-  const values=[track.callsign||track.registration||'Nearby aircraft','—','—',Number.isFinite(track.altitude_m)?`${Math.round(track.altitude_m)} m`:'—',Number.isFinite(track.ground_speed_kts)?`${track.ground_speed_kts.toFixed(1)} kt`:'—',Number.isFinite(track.heading_deg)?`${Math.round(track.heading_deg)}°`:'—','—','—','—',Number.isFinite(track.observed_at)?elapsed(Math.max(0,Date.now()/1000-track.observed_at))+' ago':'—'];
+  const values=[track.callsign||track.registration||'Nearby aircraft','—','—',Number.isFinite(track.altitude_m)?`${Math.round(track.altitude_m*3.28084)} ft`:'—',Number.isFinite(track.ground_speed_kts)?`${track.ground_speed_kts.toFixed(1)} kt`:'—',Number.isFinite(track.heading_deg)?`${Math.round(track.heading_deg)}°`:'—','—','—','—',Number.isFinite(track.observed_at)?elapsed(Math.max(0,Date.now()/1000-track.observed_at))+' ago':'—'];
   for(const value of values){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}body.append(tr);
  }
  if(tracks.length){$('table-empty').hidden=true;if(!status.aircraft.length)$('table-empty').textContent='Nearby FLARM traffic is shown below.';}

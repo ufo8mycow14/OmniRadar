@@ -57,7 +57,20 @@ try {
 
     $TemporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
     $FeederTemporary = Join-Path $TemporaryRoot ('frw-feeder-' + [Guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $FeederTemporary | Out-Null
+    $StageSecurity = New-Object Security.AccessControl.DirectorySecurity
+    $StageSecurity.SetAccessRuleProtection($true, $false)
+    $CurrentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $AdminsSid = New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)
+    $SystemSid = New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::LocalSystemSid, $null)
+    foreach ($AllowedSid in @($CurrentSid, $AdminsSid, $SystemSid)) {
+        $Rule = New-Object Security.AccessControl.FileSystemAccessRule(
+            $AllowedSid, [Security.AccessControl.FileSystemRights]::FullControl,
+            ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit),
+            [Security.AccessControl.PropagationFlags]::None,
+            [Security.AccessControl.AccessControlType]::Allow)
+        $StageSecurity.AddAccessRule($Rule)
+    }
+    [void][IO.Directory]::CreateDirectory($FeederTemporary, $StageSecurity)
     $Archive = Join-Path $FeederTemporary 'official-feeder.tgz'
     if ($ArchivePath) {
         $ArchiveSource = (Resolve-Path -LiteralPath $ArchivePath).ProviderPath
@@ -65,7 +78,9 @@ try {
     } else {
         # Windows certificate verification stays enabled. This only selects TLS
         # for this PowerShell process; it does not change system TLS settings.
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $TlsProtocol = [Net.SecurityProtocolType]::Tls12
+        try { $TlsProtocol = $TlsProtocol -bor [Net.SecurityProtocolType]::Tls13 } catch {}
+        [Net.ServicePointManager]::SecurityProtocol = $TlsProtocol
         Invoke-WebRequest -UseBasicParsing -Uri $FeederUrl -OutFile $Archive -TimeoutSec 60
     }
     if ((Get-Item -LiteralPath $Archive).Length -ne 6886662 -or

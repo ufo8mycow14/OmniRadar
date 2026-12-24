@@ -6,6 +6,7 @@ adapters run execute() on a worker; this module has no GUI or HTTP dependency.
 from __future__ import annotations
 from dataclasses import dataclass
 import hashlib, io, json, math, os, platform, re, subprocess, threading, time, zipfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, TypeGuard
 from urllib.parse import urlsplit, parse_qs
 from .airport_paths import classify_live_flow, extract_airport_paths, load_airport_catalog
@@ -116,9 +117,8 @@ class Controller:
         except RegistrationPersistenceError as error:
             return ControlResult(500, {'error': str(error)})
         except Exception as error:
-            if method == 'POST':
-                self.receiver.log.add('app', str(error))
-            return ControlResult(500, {'error': str(error)})
+            self.receiver.log.add('app', str(error))
+            return ControlResult(500, {'error': 'An internal error occurred.'})
 
     def _get(self, path: str) -> ControlResult:
         receiver = self.receiver
@@ -129,7 +129,7 @@ class Controller:
         if path == '/api/statistics':
             query = parse_qs(parsed.query)
             hours_text=query.get('hours',['24'])[0]
-            hours=int(hours_text) if hours_text.isdigit() and len(hours_text)<8 else -1
+            hours=int(hours_text) if hours_text.isascii() and hours_text.isdigit() and len(hours_text)<8 else -1
             mode = query.get('mode', ['live'])[0]
             if hours not in (1,24,168,720,87600) or mode not in ('live','playback'):
                 return ControlResult(400, {'error':'Choose a supported history period and data source.'})
@@ -140,7 +140,7 @@ class Controller:
             query = parse_qs(parsed.query)
             code = (query.get('code', [''])[0] or '').strip().upper()
             hours_text = query.get('hours', ['168'])[0]
-            hours = int(hours_text) if hours_text.isdigit() and len(hours_text) < 8 else -1
+            hours = int(hours_text) if hours_text.isascii() and hours_text.isdigit() and len(hours_text) < 8 else -1
             mode = query.get('mode', ['live'])[0]
             if not re.fullmatch(r'[A-Z0-9-]{2,12}', code):
                 return ControlResult(400, {'error': 'Choose a valid airport code.'})
@@ -1163,8 +1163,9 @@ class Controller:
         if platform.system() != 'Windows':
             return {'devices': [], 'error': 'Receiver enumeration failed. Check native libusb and the scoped RTL-SDR udev permissions.'}
         script = "Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^USB\\\\VID_(0BDA|0CCD|1D19|1F4D|1B80|15F4)' -or $_.FriendlyName -match 'RTL283|RTL-SDR|R820|DVB-T' } | Select-Object FriendlyName,Status,InstanceId | ConvertTo-Json -Compress"
+        powershell = str(Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe')
         try:
-            process = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+            process = subprocess.run([powershell, '-NoProfile', '-NonInteractive', '-Command', script],
                                      capture_output=True, timeout=12, creationflags=HIDDEN)
             if process.returncode:
                 return {'devices': [], 'error': 'Windows device enumeration failed.'}
@@ -1249,6 +1250,7 @@ class Controller:
         status.pop('ship_alerts', None)
         status.pop('planefinder', None)  # Contains the antenna coordinates shown in local settings.
         status.pop('flarm', None)  # Contains precise tracks and tuner identity.
+        status.pop('radarcape', None)  # Contains configured host, port and received aircraft snapshots.
         status['feeder']['monitor'] = '[excluded: may contain station location]'
         with zipfile.ZipFile(data, 'w', zipfile.ZIP_DEFLATED) as archive:
             archive.writestr('status.json', json.dumps(status, indent=2))

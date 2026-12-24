@@ -103,6 +103,11 @@ try {
     if (deviceId < 0 || dev == nullptr)
         throw std::runtime_error("The selected RTL-SDR stable key is missing, ambiguous, or changed during open.");
     tunerType = rtlsdr_get_tuner_type(dev);
+    if (tunerType == RTLSDR_TUNER_UNKNOWN) {
+        rtlsdr_close(dev);
+        dev = nullptr;
+        throw std::runtime_error("RTL-SDR tuner is unavailable or unidentified.");
+    }
     SoapySDR_logf(SOAPY_SDR_DEBUG, "RTL-SDR Tuner type: %s", rtlTunerToString(tunerType).c_str());
 '@ -replace "`r`n", "`n"
     Assert-Count $settings $oldOpen 1 'serial-only constructor block'
@@ -111,6 +116,109 @@ try {
 
     $rtlSource = [IO.File]::ReadAllText((Join-Path $rtlRoot 'librtlsdr.c')).Replace("`r`n", "`n")
     $rtlSource = $rtlSource.Replace('#include "rtl-sdr.h"', "#include `"rtl-sdr.h`"`n#include `"soapy-stable-identity.h`"")
+    $oldListLocals = @'
+  char            DeviceID [256];
+  char            DeviceID2 [256];
+  char            devInterfaceGuidArray [256];
+  char            Mfg [80];
+  char            Service [32]; /* Driver service name. */
+  HKEY            hkeyDevInfo;
+  DWORD           length;
+  int             vid, pid;
+'@ -replace "`r`n", "`n"
+    $newListLocals = @'
+  char            DeviceID [256] = "";
+  char            DeviceID2 [256] = "";
+  char            devInterfaceGuidArray [256] = "";
+  char            Mfg [80] = "";
+  char            Service [32] = ""; /* Driver service name. */
+  HKEY            hkeyDevInfo;
+  DWORD           length;
+  int             vid = 0, pid = 0;
+'@ -replace "`r`n", "`n"
+    Assert-Count $rtlSource $oldListLocals 1 'List_Devices locals'
+    $rtlSource = $rtlSource.Replace($oldListLocals, $newListLocals)
+    $oldIdParse = @'
+    if (!_strnicmp(DeviceID + 22, "MI_01", 5))
+       continue;
+
+    sscanf (DeviceID + 8, "%04X", &vid);
+    sscanf (DeviceID + 17, "%04X", &pid);
+
+    if (!find_known_device(vid, pid, __LINE__))
+       continue;
+
+    if (!_strnicmp(DeviceID + 22, "MI_", 3))
+'@ -replace "`r`n", "`n"
+    $newIdParse = @'
+    size_t id_len = strlen (DeviceID);
+    if (id_len < 21)
+       continue;
+
+    if (id_len >= 27 && !_strnicmp(DeviceID + 22, "MI_01", 5))
+       continue;
+
+    vid = 0;
+    pid = 0;
+    if (sscanf (DeviceID + 8, "%04X", &vid) != 1 ||
+        sscanf (DeviceID + 17, "%04X", &pid) != 1)
+       continue;
+
+    if (!find_known_device(vid, pid, __LINE__))
+       continue;
+
+    if (id_len >= 25 && !_strnicmp(DeviceID + 22, "MI_", 3))
+'@ -replace "`r`n", "`n"
+    Assert-Count $rtlSource $oldIdParse 1 'List_Devices ID parse'
+    $rtlSource = $rtlSource.Replace($oldIdParse, $newIdParse)
+    $oldGuidCopy = @'
+    if (found)
+       strncpy (found->mfg, Mfg, sizeof(found->mfg));
+'@ -replace "`r`n", "`n"
+    $newGuidCopy = @'
+    Service[sizeof(Service) - 1] = '\0';
+    Mfg[sizeof(Mfg) - 1] = '\0';
+    if (found)
+    {
+      strncpy (found->mfg, Mfg, sizeof(found->mfg) - 1);
+      found->mfg[sizeof(found->mfg) - 1] = '\0';
+    }
+'@ -replace "`r`n", "`n"
+    Assert-Count $rtlSource $oldGuidCopy 1 'List_Devices mfg copy'
+    $rtlSource = $rtlSource.Replace($oldGuidCopy, $newGuidCopy)
+    $oldRegLen = '    length = sizeof(devInterfaceGuidArray);'
+    Assert-Count $rtlSource $oldRegLen 1 'List_Devices reg length'
+    $rtlSource = $rtlSource.Replace($oldRegLen, '    length = sizeof(devInterfaceGuidArray) - 1;')
+    $oldPathBuild = @'
+      strcpy (DevicePath, "\\\\?\\");
+      strcat (DevicePath, DeviceID);
+      strcat (DevicePath, "#");
+      strcat (DevicePath, &devInterfaceGuidArray[0]);
+      DevicePath[7] = '#';
+      backslash = strchr (DevicePath + 8, '\\');
+
+      if (backslash)
+         *backslash = '#';
+
+      strcpy (found->DevicePath, DevicePath);
+'@ -replace "`r`n", "`n"
+    $newPathBuild = @'
+      devInterfaceGuidArray[sizeof(devInterfaceGuidArray) - 1] = '\0';
+      if (!devInterfaceGuidArray[0])
+         continue;
+      int plen = snprintf (DevicePath, sizeof(DevicePath), "\\\\?\\%s#%s", DeviceID, &devInterfaceGuidArray[0]);
+      if (plen <= 8 || (size_t)plen >= sizeof(DevicePath) || (size_t)plen >= sizeof(found->DevicePath))
+         continue;
+      DevicePath[7] = '#';
+      backslash = strchr (DevicePath + 8, '\\');
+
+      if (backslash)
+         *backslash = '#';
+
+      memcpy (found->DevicePath, DevicePath, (size_t)plen + 1U);
+'@ -replace "`r`n", "`n"
+    Assert-Count $rtlSource $oldPathBuild 1 'List_Devices path build'
+    $rtlSource = $rtlSource.Replace($oldPathBuild, $newPathBuild)
     $openSignature = 'int rtlsdr_open (rtlsdr_dev_t **out_dev, uint32_t index)'
     Assert-Count $rtlSource $openSignature 1 'upstream RTL open signature'
     $rtlSource = $rtlSource.Replace($openSignature, 'static int rtlsdr_open_expected (rtlsdr_dev_t **out_dev, uint32_t index, const char *expected_key)')
@@ -218,12 +326,14 @@ set_target_properties(rtlsdrStableSupport PROPERTIES
     }
     finally { $env:PATH = $priorPath }
 
-    $probeRoot = if ($Stage) { Join-Path $repository 'work/airframes-decoders/runtime/decoder/xng/soapy/Library' } else { $soapyRoot }
-    $probeModulePath = if ($Stage) { Join-Path $probeRoot 'lib/SoapySDR/modules0.8' } else { $buildRoot }
+    $probeRoot = $soapyRoot
+    $probeModulePath = $buildRoot
     $previousRoot = $env:SOAPY_SDR_ROOT
     $previousPluginPath = $env:SOAPY_SDR_PLUGIN_PATH
     $previousPath = $env:PATH
+    $previousErrorAction = $ErrorActionPreference
     try {
+        $ErrorActionPreference = 'Continue'
         $env:SOAPY_SDR_ROOT = $probeRoot
         $env:SOAPY_SDR_PLUGIN_PATH = $probeModulePath
         $env:PATH = (Join-Path $probeRoot 'bin') + ';' + $previousPath
@@ -231,6 +341,7 @@ set_target_properties(rtlsdrStableSupport PROPERTIES
         $probeExit = $LASTEXITCODE
     }
     finally {
+        $ErrorActionPreference = $previousErrorAction
         $env:SOAPY_SDR_ROOT = $previousRoot
         $env:SOAPY_SDR_PLUGIN_PATH = $previousPluginPath
         $env:PATH = $previousPath
@@ -294,7 +405,8 @@ set_target_properties(rtlsdrStableSupport PROPERTIES
         $manifest.verification = 'Built with MSVC/CMake/Ninja; native key/reorder tests passed; xng devices loaded the stable module with no Soapy load errors. This probe did not open a physical tuner.'
         $manifestRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $OutputDirectory)))
         $manifestPath = Join-Path $manifestRoot 'rtlsdr-stable-provenance.json'
-        $manifest | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+        $manifestJson = ($manifest | ConvertTo-Json -Depth 7).Replace("`r`n", "`n") + "`n"
+        [IO.File]::WriteAllText($manifestPath, $manifestJson, [Text.UTF8Encoding]::new($false))
         Write-Output "STAGED_MODULE=$dest"
         Write-Output "STAGED_SHA256=$($manifest.module_sha256)"
         Write-Output "MANIFEST=$manifestPath"

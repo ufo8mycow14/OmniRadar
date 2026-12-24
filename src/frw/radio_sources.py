@@ -64,8 +64,8 @@ _PUBLIC_FIELDS = _SHARE_FIELDS + ("id", "profile_id", "flight", "source",
                                   "origin", "destination", "text", "direction",
                                   "aircraft_id", "position", "timestamp",
                                   "raw_message_text")
-_SHARE_PROTOCOLS = frozenset(("acars", "vdl2", "hfdl", "aero", "aero_c",
-                              "iridium", "ais"))
+AIRCRAFT_FEEDS = frozenset(("acars", "vdl2", "hfdl", "aero", "aero_c", "iridium"))
+_SHARE_PROTOCOLS = AIRCRAFT_FEEDS | {"ais"}
 _FORBIDDEN_MARKERS = frozenset(("credential", "password", "passwd", "secret", "token",
                                 "authorization", "api_key", "apikey", "voice", "audio",
                                 "pcm", "debug", "playback", "recorded", "synthetic", "practice"))
@@ -240,7 +240,8 @@ def validate_profile(value: object) -> Record:
             raise RadioSourceError("Choose a supported serial baud rate.")
     elif serial_port or baud_rate != 115200:
         raise RadioSourceError("Serial settings are only valid for serial input profiles.")
-    if source == "decoder" and device_index is None and device_key is None:
+    draft = protocol in ('vdl2', 'acars') and not value.get('enabled') and not value.get('share')
+    if source == "decoder" and device_index is None and device_key is None and not draft:
         raise RadioSourceError("Choose a USB device index, stable key or serial selector.")
     frequency_hz = value.get("frequency_hz")
     if frequency_hz is not None and (type(frequency_hz) is not int
@@ -528,6 +529,7 @@ class RadioSources:
         ids = [item["id"] for item in normalized]
         if len(set(ids)) != len(ids):
             raise RadioSourceError("Radio source profile identifiers must be unique.")
+        self._validate_aircraft_feeds(normalized)
         devices = [{"index": item["device_index"], "key": item["device_key"]}
                    for item in normalized
                    if item["enabled"] and item["source"] == "decoder"]
@@ -562,6 +564,20 @@ class RadioSources:
             self._marine_weather = None
         # Saving configuration does not change active radio processes.
         return self.settings()
+
+    @staticmethod
+    def _validate_aircraft_feeds(profiles: list[Record]) -> None:
+        stations: set[str] = set()
+        for profile in profiles:
+            if not profile['share'] or not profile['enabled']:
+                continue
+            if profile['protocol'] in ('adsb', 'uat'):
+                raise RadioSourceError('Airframes does not ingest ADS-B or UAT. Choose ACARS or VDL2 for aircraft sharing.')
+            if profile['protocol'] in AIRCRAFT_FEEDS:
+                station = profile['station_id']
+                if not _STATION_ID.fullmatch(station) or station.casefold() in stations:
+                    raise RadioSourceError('Each shared aircraft feed needs a valid, unique Airframes station ID.')
+                stations.add(station.casefold())
 
     def claimed_devices(self) -> set[str | int]:
         with self._lock:
@@ -653,6 +669,12 @@ class RadioSources:
             profiles = [copy.deepcopy(item) for item in self._profiles.values() if item["enabled"]]
             if not profiles:
                 raise RadioSourceError("Enable at least one radio source profile before starting.")
+            try:
+                global_sharing = bool(self.sharing_enabled())
+            except Exception:
+                global_sharing = False
+            if global_sharing:
+                self._validate_aircraft_feeds(profiles)
             reserved_keys = _reserved_device_keys(self.reserved_devices() or ())
             catalog = self.decoder_catalog() or []
             catalog_by_id = {(row.get("decoder_id", row.get("id")), row.get("protocol")): row
@@ -671,10 +693,6 @@ class RadioSources:
                     profile = self._resolve_device(profile, inventory, stable_supported)
                     if profile["frequency_hz"] in (None, 0):
                         raise RadioSourceError(f"{profile['name']} needs a centre frequency before it can start.")
-                    try:
-                        global_sharing = bool(self.sharing_enabled())
-                    except Exception:
-                        global_sharing = False
                     if (profile["share"] and global_sharing
                             and decoder.get("airframes_feed") is True
                             and not _STATION_ID.fullmatch(profile["station_id"])):
@@ -1259,7 +1277,10 @@ class _ProfileWorker:
         family = socket.AF_INET6 if ":" in self.profile["host"] else socket.AF_INET
         listener = self.owner.socket_factory(family, socket.SOCK_DGRAM)
         try:
-            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((self.profile["host"], self.profile["port"]))
             listener.settimeout(0.5)
             self._set_connection(listener)

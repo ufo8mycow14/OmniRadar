@@ -146,7 +146,7 @@ def directional_waypoint(catalog: WaypointCatalog, latitude: float, longitude: f
     if (track_degrees is None or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
                 for v in (latitude, longitude, track_degrees)) or
             not -90 <= latitude <= 90 or not -180 <= longitude <= 180 or
-            not 0 <= track_degrees < 360):
+            not 0 <= track_degrees <= 360):
         return None
     candidates = []
     lat1 = math.radians(latitude)

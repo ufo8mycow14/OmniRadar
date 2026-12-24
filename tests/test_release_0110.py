@@ -128,9 +128,12 @@ class Fr24DisplayAndFilterRegressionTests(unittest.TestCase):
         hw_topic = next(t for t in topics() if t['id'] == 'hardware')
         self.assertIn('0BDA:2832', json.dumps(hw_topic))
 
-        check_source = (ROOT / 'scripts' / 'check-source.py').read_text(encoding='utf-8')
-        self.assertIn('test_reception_quality', check_source)
-        self.assertIn('test_release_0110', check_source)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('check_source_mod', ROOT / 'scripts' / 'check-source.py')
+        check_source_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check_source_mod)
+        self.assertIn('test_reception_quality', check_source_mod.names)
+        self.assertIn('test_release_0110', check_source_mod.names)
 
         for rel_path, stale in (
             ('src/frw/native_map.py', 'FlightRadar24-Windows/0.1'),

@@ -48,7 +48,7 @@ _SERIAL_VALUE = re.compile(r"[A-Za-z0-9_.:-]{1,96}\Z")
 _DEVICE_KEY = re.compile(r"rtl:[0-9a-f]{64}\Z")
 # Set only to the separately reviewed/pinned Soapy component digest. Keeping
 # this empty makes stable-key capability fail closed until that runtime ships.
-_STABLE_DRIVER_SHA256 = "6209ddb75a37851602b7b80866bd5d0e51f4f6175bf0d408936cc39889c17645"
+_STABLE_DRIVER_SHA256 = "dcfdf94307d5777cdcc3ef67cc0fd2b98813c8a7cadc297dec9229aff873860c"
 _STABLE_DRIVER_NAME = "rtlsdrStableSupport.dll"
 _STABLE_DRIVER_COMPONENT_ID = "frw-soapy-rtlsdr-stable-win-x64"
 _STABLE_DRIVER_VERSION = "1.0.0"

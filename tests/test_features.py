@@ -301,7 +301,8 @@ class DeliveryTests(unittest.TestCase):
     def test_webhook_format_disable_redirects_and_redact_failure(self):
         config=validate_features({'delivery':{**FEATURE_DEFAULT['delivery'],'webhook_enabled':True,'webhook_kind':'discord'}})
         event={'title':'@everyone TEST','body':'Fixture','channels':['webhook']}
-        with patch('frw.activity.urllib.request.build_opener') as factory:
+        with (patch('frw.activity.urllib.request.build_opener') as factory,
+              patch('frw.activity.socket.getaddrinfo', return_value=[(2, 1, 6, '', ('93.184.216.34', 443))])):
             opener=factory.return_value
             opener.open.return_value.__enter__.return_value.status=204
             result=deliver_event(event,config,{'webhook_url':'https://example.org/secret-fixture'})

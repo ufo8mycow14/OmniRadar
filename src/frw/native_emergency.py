@@ -165,7 +165,7 @@ class EmergencyMonitor(QDialog):
                 key = (str(row['icao']), description(row))
                 if key not in self.seen:
                     notices.append(' · '.join(key))
-                self.seen[key] = now
+                    self.seen[key] = now
             if notices:
                 self.host._notify({'title': f'Emergency aviation · {len(notices)} new matches',
                                    'body': '\n'.join(notices[:3]), 'channels': ['desktop']})

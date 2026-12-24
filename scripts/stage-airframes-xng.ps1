@@ -113,7 +113,7 @@ $provenance = [ordered]@{
     radio_prerequisite = 'The upstream README requires PothosSDR and its bin directory on PATH for Windows attached-SDR use.'
 }
 $provenancePath = Join-Path $decoderPath 'provenance.json'
-$provenance | ConvertTo-Json | Set-Content -LiteralPath $provenancePath -Encoding utf8
+[IO.File]::WriteAllText($provenancePath, (($provenance | ConvertTo-Json).Replace("`r`n", "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 
 [pscustomobject]@{
     version = $version

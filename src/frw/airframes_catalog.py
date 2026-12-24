@@ -13,6 +13,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import OpenerDirector, Request, build_opener
 
 from .api_data_providers import _NoRedirectHandler, _retry_after, read_provider_json
+from .airframes_quota import AirframesQuota
 
 
 API_ROOT = "https://api.airframes.io"
@@ -452,7 +453,7 @@ def make_request(operation: object, params: object) -> RequestSpec:
 class AirframesCatalogClient:
     """Query declared read endpoints anonymously or with an optional bearer key."""
 
-    def __init__(self, *, opener: OpenerDirector | None = None, timeout: float = DEFAULT_TIMEOUT) -> None:
+    def __init__(self, *, opener: OpenerDirector | AirframesQuota | None = None, timeout: float = DEFAULT_TIMEOUT) -> None:
         self._opener = opener
         self._timeout = max(1, min(MAX_TIMEOUT, float(timeout)))
 

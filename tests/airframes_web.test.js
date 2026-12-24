@@ -133,14 +133,18 @@ const view = AirframesViews.mount(root, {api: async (path, body) => {
     {index: 0, serial: 'DUPLICATE', device_key: `rtl:${'a'.repeat(64)}`, label: 'USB receiver 1'},
     {index: 1, serial: 'DUPLICATE', device_key: `rtl:${'b'.repeat(64)}`, label: 'USB receiver 2'},
   ]};
-  if (path === 'airframes/status') return {status: {running: true, profiles: [], messages: [
+  if (path === 'airframes/status') return {status: {running: true, profiles: [], aircraft_feed: 'Waiting for live messages',
+    api_quota: {message: '9/10 per minute'}, messages: [
     {protocol: 'ais', mmsi: '123456789', name: 'Test vessel', latitude: -35.1, longitude: 138.5, track: 192},
     {protocol: 'acars', received_at: 10, text: 'Decoded flight text', flight_number: 'AB123', route: 'ADL-MEL', type: 'A320'},
     {protocol: 'sonde', received_at: 20, callsign: 'S1234567', decoder_data: {temp: -40, secret: 'omit'}},
     {protocol: 'ais', received_at: 30, mmsi: '987654321', vessel_name: 'Newest ship', speed_over_ground_knots: 12.5, course_over_ground_deg: 88},
   ]}, sharing: {state: 'connected', sent: 3, errors: 2, dropped: 1, queued: 4, last_error: 'network unavailable'}};
   if (path === 'airframes' && body) { saved.push(body); if (Array.isArray(body.profiles)) storedProfiles = body.profiles; return {profiles: storedProfiles, settings: {share_enabled: body.share_enabled ?? false, lookup_enabled: body.lookup_enabled ?? false, has_api_key: saved.some(change => typeof change.api_key === 'string' && change.api_key.length > 0)}}; }
-  if (path === 'airframes') return {profiles: storedProfiles, catalog: [catalogRecord], settings: {share_enabled: false, lookup_enabled: false, has_api_key: false}, status: {profiles: [], messages: []}, sharing: {state: 'stopped'}};
+  if (path === 'airframes') return {profiles: storedProfiles, catalog: [catalogRecord,
+    {...catalogRecord, protocol: 'vdl2', preset: {frequency_hz: 136800000, channels_hz: [136975000]}},
+    {...catalogRecord, protocol: 'adsb', airframes_feed: false}],
+    settings: {share_enabled: false, lookup_enabled: false, has_api_key: false}, status: {profiles: [], messages: []}, sharing: {state: 'stopped'}};
   return {};
 }});
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -214,6 +218,7 @@ const nestedText = node => [node.textContent || '', ...(node.children || []).map
   await settle(); await settle();
   const listenerSave = saved.filter(change => Array.isArray(change.profiles)).at(-1);
   assert.equal(listenerSave.profiles[0].source, 'tcp-listen');
+  assert.equal(listenerSave.profiles[0].decoder_id, null);
   assert.equal(listenerSave.profiles[0].host, '127.0.0.1');
   assert.equal(listenerSave.profiles[0].port, 49010);
 
@@ -240,6 +245,28 @@ const nestedText = node => [node.textContent || '', ...(node.children || []).map
   assert.match(activityText, /AB123.*ADL-MEL|ADL-MEL.*AB123/);
   assert.match(activityText, /Sonde serial S1234567/);
   assert.match(root.querySelector('.airframes-upload-state').textContent, /3 sent.*2 errors.*1 dropped.*4 queued.*network unavailable/);
+  assert.equal(root.querySelector('.airframes-feed-status').textContent, 'Waiting for live messages');
+  assert.equal(root.querySelector('.airframes-quota-status').textContent, '9/10 per minute');
+  const action = title => root.querySelectorAll('button').find(button => button.textContent === title).dispatch('click');
+  action('Add VDL2');
+  const latest = () => root.querySelectorAll('.airframes-profile').at(-1)._airframesValues;
+  assert.equal(latest().frequency.value, '136800000');
+  assert.equal(latest().enabled.checked, false);
+  latest().name.value = 'My VDL2 draft';
+  action('Scan RTL-SDR devices');
+  await settle();
+  assert.equal(latest().name.value, 'My VDL2 draft');
+  action('Save radio sources');
+  await settle(); await settle();
+  const draft = saved.filter(change => Array.isArray(change.profiles)).at(-1).profiles.at(-1);
+  assert.equal(draft.port, 30005);
+  assert.equal(draft.device_index, null);
+  assert.equal(draft.share, false);
+  action('Add air · ADS-B');
+  assert.equal(latest().share.disabled, true);
+  assert.equal(latest().stationId.disabled, true);
+  action('Add ACARS');
+  assert.equal(latest().frequency.value, '131650000');
   assert.ok(apiCalls.some(([path]) => path === 'airframes/catalog'), 'catalogue loads while no API key is stored');
   assert.ok(apiCalls.some(([path, body]) => path === 'airframes/query' && body.operation === 'aircraft.public'), 'public catalogue query runs without a key');
   console.log('Airframes web form interaction, key handling, presets, stable USB selector, sharing toggle and status refresh passed.');

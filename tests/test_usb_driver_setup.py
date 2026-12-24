@@ -216,6 +216,12 @@ class UsbDriverSetupTests(unittest.TestCase):
             self.assertFalse(result['driver_package_available'])
             self.assertIn('signature', result['driver_package_error'])
 
+            tampered_both = parent / 'tampered-both'
+            self.package_root(tampered_both, helper=b'attacker helper matching attacker manifest')
+            result = self.run_script('-TestPackage', '-TestRequirePinnedHash', '-DriverRoot', tampered_both)
+            self.assertFalse(result['driver_package_available'])
+            self.assertIn('pinned SHA-256', result['driver_package_error'])
+
     def test_report_files_match_scan_and_never_include_instance_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)

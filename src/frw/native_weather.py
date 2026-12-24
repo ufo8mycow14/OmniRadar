@@ -94,19 +94,19 @@ def parse_metar_record(raw: Mapping[str, object], units: str = 'aviation') -> di
     if wspd in (0, 0.0) and wdir in (0, 0.0, None, ''):
         wind_text = 'Calm winds'
     elif str(wdir).upper() == 'VRB':
-        wind_text = f'Variable winds @ {round(wspd)} kt' if wspd is not None else 'Variable winds'
+        wind_text = f'Variable winds @ {round(wspd)}\u00a0kt' if wspd is not None else 'Variable winds'
     else:
         wind_code, wind_name = wind_to_compass(wdir)
         if wind_name and wspd is not None:
-            wind_text = f'{wind_name} winds @ {round(wspd)} kt'
+            wind_text = f'{wind_name} winds @ {round(wspd)}\u00a0kt'
         elif wspd is not None:
-            wind_text = f'Winds @ {round(wspd)} kt'
+            wind_text = f'Winds @ {round(wspd)}\u00a0kt'
         elif wind_name:
             wind_text = f'{wind_name} winds'
         else:
             wind_text = 'Wind unavailable'
     if wgst is not None and round(wgst) > 0:
-        wind_text += f' (gust {round(wgst)} kt)'
+        wind_text += f' (gust {round(wgst)}\u00a0kt)'
 
     obs_time = _measurement(raw.get('obsTime'), 0, 253402300799)
     obs_text = '—'
@@ -118,10 +118,10 @@ def parse_metar_record(raw: Mapping[str, object], units: str = 'aviation') -> di
             pass
 
     temp = _measurement(raw.get('temp'), -150, 100)
-    temp_text = f'{temp:g} °C' if temp is not None else '—'
+    temp_text = f'{temp:g}\u00a0°C' if temp is not None else '—'
 
     altim = _measurement(raw.get('altim'), 100, 1200)
-    pressure_text = f'{round(altim)} hPa' if altim is not None else '—'
+    pressure_text = f'{round(altim)}\u00a0hPa' if altim is not None else '—'
 
     vis_raw = raw.get('visib')
     plus = isinstance(vis_raw, str) and vis_raw.strip().endswith('+')
@@ -129,7 +129,7 @@ def parse_metar_record(raw: Mapping[str, object], units: str = 'aviation') -> di
     vis_text = '—'
     if miles is not None:
         magnitude = str(round(miles * 1.60934)) if units == 'metric' else f'{miles:g}'
-        vis_text = magnitude + ('+' if plus else '') + (' km' if units == 'metric' else ' mi')
+        vis_text = magnitude + ('+' if plus else '') + ('\u00a0km' if units == 'metric' else '\u00a0mi')
 
     return {
         'icao': icao,
@@ -492,7 +492,12 @@ class WeatherCard(WeatherOverlay):
                 raw = None
                 err = 'Weather offline or unavailable'
             if not self._closed:
-                self._bridge.finished.emit(code, raw, err)
+                try:
+                    import shiboken6
+                    if shiboken6.isValid(self._bridge):
+                        self._bridge.finished.emit(code, raw, err)
+                except RuntimeError:
+                    pass
 
         threading.Thread(target=worker, daemon=True, name='airport-weather').start()
 

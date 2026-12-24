@@ -9,9 +9,11 @@ work/*
 **/*session*.json
 **/settings.json
 **/sharing-key*
-**/airframes-settings.json
+**/airframes-settings.json*
+**/planefinder-sharecode*
+**/flarm-settings.json*
 **/fr24-api-token*
-**/fr24-api-settings.json
+**/fr24-api-settings.json*
 **/api-data-settings.json*
 **/api-data-credentials*
 **/api-data-usage.json*
@@ -35,6 +37,6 @@ work/*
 *.sqlite3
 *.key
 *.pem
-*.dpapi
+*.dpapi*
 **/marine.private*
 **/marine.dpapi*

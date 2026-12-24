@@ -36,8 +36,6 @@ def registry(text: str) -> dict[str, str]:
         if not key or role not in (*FIREFIGHTING_ROLES, *SERVICE_ROLES) or key in result or len(result) >= 5000:
             raise ValueError(f'Check line {number}: unique registration or ICAO:ABC123,role required (limit 5000).')
         result[key] = role
-    else:
-        result.pop('firefighting_role', None)
     return result
 
 
@@ -129,6 +127,11 @@ def supplements(rows: list[Row], fleet: dict[str, str], results: tuple[tuple[str
                 continue
             if emergency_text(original):
                 candidate.update(squawk=original.get('squawk'), emergency_state=original.get('emergency_state'))
-            additions[address] = {**candidate, 'source': provider, 'service_role': original.get('service_role') or candidate.get('service_role'),
-                                  'role_basis': original.get('role_basis') or candidate.get('role_basis')}
+            orig_role = original.get('service_role')
+            if orig_role:
+                chosen_role, chosen_basis = orig_role, original.get('role_basis')
+            else:
+                chosen_role, chosen_basis = candidate.get('service_role'), candidate.get('role_basis')
+            additions[address] = {**candidate, 'source': provider, 'service_role': chosen_role,
+                                  'role_basis': chosen_basis}
     return list(additions.values())

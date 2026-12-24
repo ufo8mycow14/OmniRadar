@@ -56,7 +56,7 @@
       name: typeof value.name === 'string' ? value.name : '',
       protocol: PROTOCOL_KEYS.has(value.protocol) ? value.protocol : 'acars',
       source: SOURCES.some(([key]) => key === value.source) ? value.source : 'decoder',
-      decoder_id: typeof value.decoder_id === 'string' ? value.decoder_id : '',
+      decoder_id: typeof value.decoder_id === 'string' && value.decoder_id ? value.decoder_id : null,
       device_key: typeof value.device_key === 'string' && /^rtl:[0-9a-f]{64}$/.test(value.device_key) ? value.device_key : null,
       device_index: (Number.isInteger(value.device_index) || typeof value.device_index === 'string') ? value.device_index : null,
       host: typeof value.host === 'string' ? value.host : '127.0.0.1',
@@ -116,7 +116,9 @@
 
     const account = element(doc, 'section', undefined, 'card airframes-account');
     account.append(element(doc, 'h3', 'Account and data sharing'));
-    const description = element(doc, 'p', 'Share eligible live decoder messages with Airframes and enable aircraft lookups when you select a locally received aircraft. Public aircraft information can be looked up without a key; an optional API key provides account access and quota.', 'muted');
+    const description = element(doc, 'p', 'Airframes does not accept ADS-B or UAT. Use a separate VHF radio for VDL2 or ACARS, or connect a live decoder. Public aircraft information can be looked up without a key; an optional API key provides account access and quota.', 'muted');
+    const feedStatus = element(doc, 'p', '', 'airframes-feed-status');
+    const quotaStatus = element(doc, 'p', '', 'airframes-quota-status');
     const sharingLabel = element(doc, 'label', undefined, 'check');
     const sharingToggle = element(doc, 'input');
     sharingToggle.type = 'checkbox';
@@ -139,7 +141,7 @@
     keyInput.autocomplete = 'new-password';
     keyInput.spellcheck = false;
     keyInput.placeholder = 'Optional · paste a key for account access and quota';
-    keyInput.maxLength = 512;
+    keyInput.maxLength = 4096;
     const keySave = element(doc, 'button', 'Save key', 'secondary');
     keySave.type = 'submit';
     const keyClear = element(doc, 'button', 'Remove key', 'text-button');
@@ -163,7 +165,7 @@
     claim.rel = 'noopener noreferrer';
     const claimHelp = element(doc, 'p', 'After your first live report, open the claim page from the same public internet address as this receiver so Airframes can associate the station with your account.', 'muted');
     accountLinks.append(dashboard, keys, claim);
-    account.append(description, sharingLabel, lookupLabel, keyForm, accountLinks, claimHelp);
+    account.append(description, feedStatus, sharingLabel, lookupLabel, keyForm, quotaStatus, accountLinks, claimHelp);
 
     const sources = element(doc, 'section', undefined, 'card airframes-sources');
     const sourcesHeading = element(doc, 'div', undefined, 'airframes-section-heading');
@@ -176,13 +178,14 @@
     scanSerialPorts.type = 'button';
     const sourceActions = element(doc, 'div', undefined, 'airframes-source-actions');
     sourceActions.append(scanDevices, scanSerialPorts, addProfile);
-    for (const [title, protocol, source] of [['Add air · ADS-B','adsb','decoder'],['Add sea · AIS','ais','decoder'],['Add AIS serial','ais','serial']]) {
+    for (const [title, protocol, source] of [['Add VDL2','vdl2','decoder'],['Add ACARS','acars','decoder'],
+      ['Add air · ADS-B','adsb','decoder'],['Add sea · AIS','ais','decoder'],['Add AIS serial','ais','serial']]) {
       const add = element(doc, 'button', title, 'secondary');
       add.type = 'button';
       add.addEventListener('click', () => addSource(protocol, source));
       sourceActions.append(add);
     }
-    sourcesHeading.append(sourceActions);
+    sourcesHeading.append(sourceActions, element(doc, 'p', 'VDL2 and ACARS start disabled. Choose a free radio or decoder, set a unique station ID, then enable the source and its sharing option. USB xng sends directly, outside the external input counters.', 'muted'));
     const deviceNote = element(doc, 'p', 'Run up to eight additional sources. Assign a separate device to each decoder. No account is required for local reception.', 'muted');
     const profileList = element(doc, 'div', undefined, 'airframes-profiles');
     const noProfiles = element(doc, 'p', 'No additional radio sources are configured.', 'muted');
@@ -317,7 +320,7 @@
         const choices = decoderChoices(profile);
         decoder.append(option(doc, '', choices.length ? 'Select an available decoder' : 'No installed decoder available'));
         for (const choice of choices) decoder.append(option(doc, choice.decoder_id || choice.id, choice.label || choice.id));
-        decoder.value = profile.decoder_id;
+        decoder.value = profile.decoder_id || '';
         input('Decoder', decoder, 'decoder');
         const device = element(doc, 'select');
         device.append(option(doc, '', 'Select a receiver'));
@@ -400,7 +403,8 @@
         for (const [key, control] of Object.entries(values)) control.dataset.profileField = key;
         card._airframesValues = values;
         protocol.addEventListener('change', () => {
-          const drafts = readProfiles(false);
+          let drafts;
+          try { drafts = readProfiles(false); } catch (error) { setNotice(error.message, true); return; }
           const draft = drafts.find(item => item.id === profile.id);
           if (!draft) return;
           draft.protocol = protocol.value;
@@ -410,7 +414,8 @@
           renderProfilesFromDraft(drafts);
         });
         source.addEventListener('change', () => {
-          const drafts = readProfiles(false);
+          let drafts;
+          try { drafts = readProfiles(false); } catch (error) { setNotice(error.message, true); return; }
           const draft = drafts.find(item => item.id === profile.id);
           if (!draft) return;
           const selectedTemplate = sourceTemplate(source.value, draft);
@@ -426,7 +431,9 @@
           renderProfilesFromDraft(drafts);
         });
         remove.addEventListener('click', () => {
-          state.settings.profiles = readProfiles().filter(item => item.id !== profile.id);
+          let drafts;
+          try { drafts = readProfiles(false); } catch (error) { setNotice(error.message, true); return; }
+          state.settings.profiles = drafts.filter(item => item.id !== profile.id);
           renderProfiles();
         });
         profileList.append(card);
@@ -439,6 +446,10 @@
       const values = card._airframesValues;
       const source = values.source.value;
       const isDecoder = source === 'decoder';
+      const localOnly = ['adsb', 'uat'].includes(values.protocol.value);
+      values.share.disabled = localOnly;
+      values.stationId.disabled = localOnly;
+      if (localOnly) values.share.checked = false;
       values.decoder.disabled = !isDecoder || !values.decoder.value && decoderChoices({protocol: values.protocol.value}).length === 0;
       values.device.disabled = !isDecoder;
       values.host.disabled = !['tcp', 'tcp-listen', 'udp'].includes(source);
@@ -508,7 +519,7 @@
           device_index: transport !== 'decoder' || device === '' ? null : device.startsWith('rtl:')
             ? deviceForSelector(device)?.index ?? null : /^\d+$/.test(device) ? Number(device) : device,
           host: (sourcePreset?.host || v.host.value).trim(),
-          port: ['tcp', 'tcp-listen', 'udp'].includes(transport) ? Number(v.port.value) : null,
+          port: transport === 'decoder' ? 30005 : transport === 'serial' ? null : Number(v.port.value),
           ...(transport === 'serial' ? {serial_port: v.serialPort.value.trim(), baud_rate: Number(v.baudRate.value), ais_gps: v.gps.checked} : {}),
           station_id: v.stationId.value.trim(),
           frequency_hz: v.frequency.value === '' ? null : Number(v.frequency.value),
@@ -554,6 +565,8 @@
     function renderStatus(data = {}) {
       state.data = data;
       const status = data.status || {};
+      if ('aircraft_feed' in status) feedStatus.textContent = status.aircraft_feed || '';
+      if ('api_quota' in status) quotaStatus.textContent = status.api_quota?.message || '';
       overallState.textContent = status.running ? 'Decoder sources are running' : 'Decoder sources are stopped';
       const statuses = Array.isArray(status.profiles) ? status.profiles : [];
       for (const card of profileList.querySelectorAll('.airframes-profile')) {
@@ -591,7 +604,7 @@
       }
       const uploadError = sharing.last_error || sharing.error;
       if (uploadError) upload.push(String(uploadError).replace(/[\u0000-\u001f]+/g, ' ').slice(0, 180));
-      uploadState.textContent = `Airframes feed · ${upload.join(' · ')}`;
+      uploadState.textContent = `External input upload · ${upload.join(' · ')}`;
       if (!recent.length) {
         messages.append(element(doc, 'p', 'No live decoder messages have been received.', 'muted'));
         return;
@@ -690,6 +703,7 @@
     scanDevices.addEventListener('click', async () => {
       try {
         const result = await services.api('airframes/devices');
+        try { state.settings.profiles = readProfiles(false); } catch (error) { setNotice(error.message, true); }
         state.settings.devices = Array.isArray(result.devices) ? result.devices : [];
         state.settings.stable_key_supported = result.stable_key_supported === true;
         deviceNote.textContent = state.settings.stable_key_supported
@@ -704,6 +718,7 @@
     scanSerialPorts.addEventListener('click', async () => {
       try {
         const result = await services.api('airframes/serial-ports');
+        try { state.settings.profiles = readProfiles(false); } catch (error) { setNotice(error.message, true); }
         state.settings.serial_ports = Array.isArray(result.serial_ports) ? result.serial_ports : [];
         renderProfiles();
         setNotice(`Found ${state.settings.serial_ports.length} USB serial port(s).`);
@@ -717,7 +732,8 @@
       try { profiles = readProfiles(false); } catch (error) { setNotice(error.message, true); return; }
       if (profiles.length >= 8) { setNotice('All eight source slots are in use.', true); return; }
       const id = global.crypto?.randomUUID?.() || Array.from({length: 32}, () => Math.floor(Math.random() * 16).toString(16)).join('');
-      const item = normalizeProfile({id, name:`${protocol.toUpperCase()} ${profiles.length + 1}`, protocol, source, enabled:true, share:false, baud_rate:protocol === 'ais' ? 38400 : 115200});
+      const item = normalizeProfile({id, name:`${protocol.toUpperCase()} ${profiles.length + 1}`, protocol, source,
+        enabled:!['vdl2', 'acars'].includes(protocol), share:false, baud_rate:protocol === 'ais' ? 38400 : 115200});
       profiles.push(source === 'decoder' ? applyModePreset(item) : item);
       renderProfilesFromDraft(profiles);
     }
